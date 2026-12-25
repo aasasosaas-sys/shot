@@ -20,6 +20,7 @@
 </head>
 <body>
 <video id="cam" playsinline muted></video>
+<canvas id="view" hidden></canvas>
 <div id="gun"></div>
 
 <div id="brackets" hidden><b id="lockLabel"></b></div>
@@ -132,9 +133,9 @@
       <p id="resultAdvice"></p>
     </div>
     <div id="gyroHelp" role="alert" hidden>
-      <strong id="gyroWhy"></strong>
-      <p>このままでも遊べますが、モーションセンサーを許可すると、速く振ったときや暗い所でも正確になります。</p>
-      <ol id="gyroSteps"></ol>
+      <strong>モーションが使えないので、カメラの映像で動かしました</strong>
+      <p>モーションを許可すると、動きが軽くなり、速く振ったときや暗い所でも正確になります。</p>
+      <button id="gyroOpen">モーションを許可する</button>
     </div>
     <p class="note">スマホを実際に動かすと、照準が動きます。体ごと向きを変えて狙ってください。</p>
     <div class="modes">
@@ -165,9 +166,24 @@
     <p class="note">得点に応じてコインがもらえます。エイム練習は1回60コイン、ゾンビは250コインまで。自己ベストを更新すると、さらに20コイン。</p>
   </section>
 
+  <section id="permit" hidden>
+    <div id="permitView" aria-hidden="true"><i id="permitDot"></i></div>
+    <div>
+      <h2>モーションの許可</h2>
+      <p>スマホを動かした向きに照準を合わせるために使います。歩数を数えて宝箱を出すのにも使います。</p>
+      <p id="permitState" role="status"></p>
+      <ol id="permitSteps"></ol>
+      <button id="permitAsk" class="main">モーションを許可する</button>
+      <button id="permitGo" class="main" hidden>この状態で始める</button>
+      <button id="permitSkip" class="quiet">許可しないで始める</button>
+    </div>
+  </section>
+
   <section id="settings" hidden>
     <div class="col">
       <h2>設定</h2>
+      <fieldset id="camera"><legend>カメラの画質</legend></fieldset>
+      <p class="note">端末やブラウザが対応する範囲で、選んだ画質に近づけます。4Kは電池の減りと発熱が増え、動きのなめらかさが下がることがあります。</p>
       <fieldset id="quality"><legend>銃の画質</legend></fieldset>
       <p class="note">自動は、動きが遅い端末で画質を下げます。電池の減りや熱さが気になるときは軽量にしてください。人を見つける精度は変わりません。</p>
       <label class="slide"><span>効果音</span><input type="range" id="sfxVolume" min="0" max="1" step="0.05"><output></output></label>
@@ -175,6 +191,7 @@
       <p class="note">iPhoneでは、ボイスの音量は本体のボタンで変えてください。</p>
     </div>
     <div class="col">
+      <button id="checkMotion">モーションの許可と確認</button>
       <button id="editLayout" class="main">ボタンの配置を変える</button>
       <label class="check"><input type="checkbox" id="vibration">振動</label>
       <label class="check"><input type="checkbox" id="shake">画面の揺れ</label>

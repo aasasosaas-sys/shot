@@ -1,133 +1,203 @@
-// 画面右下に構える3Dの銃。モデルファイルは使わず、基本図形を組み合わせている。
+// 銃の表示。対戦中の構え、メニューでの展示、一覧用の小さな画像を1つの描画器でまかなう。
 import * as T from '../vendor/three.js';
+import { WEAPONS } from './rules.js';
+import { buildWeapon, buildChest } from './view/models.js';
+import { applySkin } from './view/skins.js';
+import { loadEnvironment } from './view/env.js';
 
-const mat = (color, metalness = 0.5, roughness = 0.45) => new T.MeshStandardMaterial({ color, metalness, roughness });
-const DARK = mat(0x23272b), STEEL = mat(0x5d666d, 0.7, 0.35), POLY = mat(0x3b4248, 0.1, 0.8), ACCENT = mat(0xff5a1f, 0.1, 0.6);
-
-function box(g, m, w, h, d, x, y, z, rx = 0) {
-  const o = new T.Mesh(new T.BoxGeometry(w, h, d), m); o.position.set(x, y, z); o.rotation.x = rx; g.add(o); return o;
-}
-function tube(g, m, r, len, x, y, z, r2 = r) {
-  const o = new T.Mesh(new T.CylinderGeometry(r, r2, len, 20), m); o.rotation.x = Math.PI / 2; o.position.set(x, y, z); g.add(o); return o;
-}
-
-const BUILD = {
-  rifle(g) {
-    box(g, DARK, 0.09, 0.13, 0.55, 0, 0, 0);
-    box(g, POLY, 0.1, 0.1, 0.42, 0, 0.005, -0.47);
-    for (let i = 0; i < 5; i++) box(g, DARK, 0.106, 0.018, 0.045, 0, 0.012, -0.32 - i * 0.075);
-    tube(g, STEEL, 0.018, 0.32, 0, 0.01, -0.82); tube(g, DARK, 0.03, 0.1, 0, 0.01, -0.99);
-    box(g, STEEL, 0.045, 0.02, 0.8, 0, 0.075, -0.2);
-    box(g, DARK, 0.055, 0.075, 0.12, 0, 0.12, -0.05); box(g, ACCENT, 0.058, 0.012, 0.03, 0, 0.13, -0.05);
-    box(g, POLY, 0.06, 0.18, 0.08, 0, -0.14, 0.16, 0.35);
-    box(g, POLY, 0.07, 0.15, 0.3, 0, -0.03, 0.4);
-    box(g, ACCENT, 0.092, 0.02, 0.1, 0, -0.03, 0.08);
-    g.userData = { mag: box(g, POLY, 0.055, 0.24, 0.1, 0, -0.17, -0.08, -0.2), muzzle: [0, 0.01, -1.07] };
-  },
-  shotgun(g) {
-    box(g, DARK, 0.1, 0.13, 0.45, 0, 0, 0.05);
-    tube(g, STEEL, 0.034, 0.85, 0, 0.035, -0.55); tube(g, STEEL, 0.026, 0.7, 0, -0.035, -0.48);
-    const pump = tube(g, ACCENT, 0.05, 0.24, 0, -0.035, -0.5);
-    for (let i = 0; i < 5; i++) tube(g, POLY, 0.053, 0.014, 0, -0.035, -0.42 - i * 0.04);
-    box(g, STEEL, 0.012, 0.02, 0.02, 0, 0.08, -0.93);
-    box(g, POLY, 0.07, 0.13, 0.42, 0, -0.07, 0.42, 0.18);
-    g.userData = { pump, mag: pump, muzzle: [0, 0.035, -1.0] };
-  },
-  sniper(g) {
-    box(g, POLY, 0.085, 0.12, 0.85, 0, -0.03, 0.05);
-    tube(g, STEEL, 0.024, 0.95, 0, 0.03, -0.8); tube(g, DARK, 0.04, 0.14, 0, 0.03, -1.3);
-    tube(g, DARK, 0.042, 0.4, 0, 0.14, 0); tube(g, DARK, 0.058, 0.12, 0, 0.14, -0.23); tube(g, DARK, 0.052, 0.09, 0, 0.14, 0.2);
-    box(g, STEEL, 0.03, 0.06, 0.04, 0, 0.08, -0.1); box(g, STEEL, 0.03, 0.06, 0.04, 0, 0.08, 0.1);
-    box(g, ACCENT, 0.088, 0.02, 0.22, 0, 0.0, -0.2);
-    box(g, POLY, 0.07, 0.16, 0.25, 0, -0.06, 0.52);
-    g.userData = { mag: box(g, DARK, 0.055, 0.12, 0.13, 0, -0.14, -0.02), muzzle: [0, 0.03, -1.4] };
-  },
-};
-
-function buildChest() {
-  const g = new T.Group(), wood = mat(0x7a4522, 0, 0.8), gold = mat(0xffc531, 0.6, 0.3);
-  box(g, wood, 0.5, 0.22, 0.32, 0, 0, 0);
-  for (const x of [-0.19, 0.19]) box(g, gold, 0.045, 0.235, 0.335, x, 0, 0);
-  const lid = new T.Group(); lid.position.set(0, 0.11, -0.16); g.add(lid);
-  box(lid, wood, 0.5, 0.12, 0.32, 0, 0.06, 0.16);
-  for (const x of [-0.19, 0.19]) box(lid, gold, 0.045, 0.135, 0.335, x, 0.06, 0.16);
-  box(lid, gold, 0.08, 0.1, 0.03, 0, 0, 0.33);
-  const glow = new T.Mesh(new T.PlaneGeometry(0.9, 0.9), new T.MeshBasicMaterial({ map: flashTexture(), transparent: true, blending: T.AdditiveBlending, depthWrite: false }));
-  glow.position.set(0, 0.2, 0); g.add(glow);
-  g.userData = { lid, glow }; g.visible = false;
-  return g;
-}
+const ease = (t) => t * t * (3 - 2 * t);
+const clamp01 = (t) => Math.min(1, Math.max(0, t));
+const pulse = (t, a, b, c, d) => ease(clamp01((t - a) / (b - a))) * (1 - ease(clamp01((t - c) / (d - c))));
 
 function flashTexture() {
-  const c = document.createElement('canvas'); c.width = c.height = 128;
-  const x = c.getContext('2d'); x.translate(64, 64);
-  const g = x.createRadialGradient(0, 0, 2, 0, 0, 62);
-  g.addColorStop(0, '#fff'); g.addColorStop(0.3, '#ffd36b'); g.addColorStop(1, 'rgba(255,90,0,0)');
-  x.fillStyle = g; x.beginPath();
-  for (let i = 0; i < 16; i++) { const r = i % 2 ? 20 : 62, a = (i / 16) * Math.PI * 2; x.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
-  x.fill();
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const x = c.getContext('2d'); x.translate(128, 128); x.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 9; i++) { const a = i * 2.4, l = 60 + ((i * 53) % 66), g = x.createLinearGradient(0, 0, l, 0); g.addColorStop(0, 'rgba(255,240,200,.9)'); g.addColorStop(0.35, 'rgba(255,170,70,.55)'); g.addColorStop(1, 'rgba(255,80,10,0)'); x.save(); x.rotate(a); x.fillStyle = g; x.beginPath(); x.moveTo(0, -9); x.quadraticCurveTo(l * 0.5, -13, l, 0); x.quadraticCurveTo(l * 0.5, 13, 0, 9); x.fill(); x.restore(); }
+  const g = x.createRadialGradient(0, 0, 0, 0, 0, 80); g.addColorStop(0, '#fff'); g.addColorStop(0.25, 'rgba(255,214,140,.8)'); g.addColorStop(1, 'rgba(255,100,20,0)'); x.fillStyle = g; x.fillRect(-128, -128, 256, 256);
+  return new T.CanvasTexture(c);
+}
+function glowTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d'), g = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+  g.addColorStop(0, '#fff'); g.addColorStop(0.2, 'rgba(255,255,255,.55)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, 128, 128);
   return new T.CanvasTexture(c);
 }
 
 export class GunView {
-  constructor(canvas) {
-    this.renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true });
-    this.scene = new T.Scene();
-    this.camera = new T.PerspectiveCamera(50, 1, 0.05, 10);
-    const sun = new T.DirectionalLight(0xffffff, 3); sun.position.set(-1.5, 3, 1);
-    this.scene.add(new T.HemisphereLight(0xdfeaff, 0x6a5a48, 2.4), sun);
-    this.models = {};
-    for (const [id, build] of Object.entries(BUILD)) {
-      const g = new T.Group(); build(g); g.visible = false; g.userData.magY = g.userData.mag.position.y;
-      this.models[id] = g; this.scene.add(g);
-    }
-    this.flash = new T.Mesh(new T.PlaneGeometry(0.5, 0.5), new T.MeshBasicMaterial({ map: flashTexture(), transparent: true, blending: T.AdditiveBlending, depthWrite: false }));
-    this.scene.add(this.flash);
-    this.chest = buildChest(); this.scene.add(this.chest); this.chestAt = 0; this.chestMs = 1;
-    this.recoil = 0; this.flashUntil = 0; this.aim = 0; this.reloadAt = 0; this.reloadMs = 1; this.last = 0;
+  constructor() {
+    this.canvas = document.createElement('canvas');
+    this.canvas.className = 'gunview';
+    const r = this.renderer = new T.WebGLRenderer({ canvas: this.canvas, alpha: true, antialias: true });
+    r.toneMapping = T.ACESFilmicToneMapping; r.toneMappingExposure = 1.05; r.shadowMap.enabled = true;
+    this.scene = new T.Scene(); this.scene.environmentIntensity = 0.85;
+    this.camera = new T.PerspectiveCamera(50, 1, 0.05, 20);
+    const sun = this.sun = new T.DirectionalLight(0xfff1df, 2.2); sun.position.set(-1.4, 3, 1.2); sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024); sun.shadow.normalBias = 0.012; Object.assign(sun.shadow.camera, { left: -1.4, right: 1.4, top: 1.4, bottom: -1.4, near: 0.1, far: 8 });
+    const rim = new T.DirectionalLight(0x9fc4ff, 1); rim.position.set(1.5, 0.6, -3);
+    this.scene.add(sun, sun.target, rim, new T.HemisphereLight(0xdfe8ff, 0x57504a, 0.5));
+    this.models = new Map();
+    const add = (geo, map, color = 0xffffff) => { const m = new T.Mesh(geo, new T.MeshBasicMaterial({ map, color, transparent: true, blending: T.AdditiveBlending, depthWrite: false, toneMapped: false })); m.visible = false; this.scene.add(m); return m; };
+    this.flash = add(new T.PlaneGeometry(0.6, 0.6), flashTexture());
+    this.tracer = add(new T.CylinderGeometry(0.004, 0.012, 1, 8, 1, true).translate(0, 0.5, 0).rotateX(-Math.PI / 2), null, 0xffd9a0);
+    this.chest = buildChest(); applySkin(this.chest, 'walnut'); this.chest.visible = false; this.scene.add(this.chest);
+    this.chestGlow = add(new T.PlaneGeometry(1.3, 1.3), glowTexture(), 0xffc766);
+    // 薬莢。使い回す
+    const brass = new T.MeshStandardMaterial({ color: 0xc8963e, metalness: 1, roughness: 0.25 });
+    const hull = new T.MeshStandardMaterial({ color: 0xa3241b, metalness: 0, roughness: 0.5 });
+    this.shells = Array.from({ length: 14 }, () => { const m = new T.Mesh(new T.CylinderGeometry(0.008, 0.009, 0.042, 10), brass); m.visible = false; m.userData = { v: new T.Vector3(), w: 0, until: 0 }; this.scene.add(m); return m; });
+    this.shellMats = { brass, hull }; this.shellNo = 0;
+    this.kick = 0; this.recoil = 0; this.aim = 0; this.last = 0; this.shotAt = -1e9; this.flashUntil = 0; this.reloadAt = 0; this.reloadMs = 1; this.chestAt = 0; this.chestMs = 1; this.spin = 0; this.equipAt = 0; this.turn = 0; this.drag = 0;
+    this.ready = loadEnvironment(r).then((e) => { this.scene.environment = e; }).catch(() => { this.scene.children.forEach((c) => { if (c.isHemisphereLight) c.intensity = 3; }); });
     this.setWeapon('rifle');
-    this.resize();
   }
-  setWeapon(id) { this.id = id; for (const k in this.models) this.models[k].visible = k === id; this.reloadAt = 0; }
-  fire() { this.recoil = this.id === 'rifle' ? 0.45 : 1; this.flashUntil = performance.now() + 45; this.flash.rotation.z = Math.random() * 6; }
+  /** 表示する場所へキャンバスを移す。 */
+  mount(parent) { if (this.canvas.parentElement !== parent) parent.append(this.canvas); this.resize(); }
+  #model(id) {
+    let m = this.models.get(id);
+    if (!m) { m = buildWeapon(id); m.visible = false; this.scene.add(m); this.models.set(id, m); }
+    return m;
+  }
+  setWeapon(id, skin = 'standard') {
+    const m = this.#model(id);
+    if (m.userData.skin !== skin) { m.userData.glow = applySkin(m, skin); m.userData.skin = skin; }
+    if (this.id !== id) this.equipAt = performance.now();
+    this.id = id;
+    for (const [k, v] of this.models) v.visible = k === id;
+    this.reloadAt = 0;
+  }
+  /** 対戦中に初めて出る宝箱や武器で画面が止まらないよう、先に一度描いておく。 */
+  prepare(list) {
+    const shown = this.id, skin = this.#model(shown).userData.skin;
+    for (const [id, s] of list) this.setWeapon(id, s);
+    this.setWeapon(shown, skin);
+    const all = [this.chest, this.chestGlow, this.flash, this.tracer, ...this.shells, ...list.map(([id]) => this.#model(id))];
+    this.camera.position.set(0, 0, 6); this.camera.rotation.set(0, 0, 0); this.camera.updateMatrixWorld();
+    for (const o of all) { o.visible = true; o.traverse((c) => { c.frustumCulled = false; }); }
+    this.renderer.render(this.scene, this.camera);
+    for (const o of all) { o.visible = false; o.traverse((c) => { c.frustumCulled = true; }); }
+    this.#model(shown).visible = true;
+  }
+  fire() {
+    const w = WEAPONS[this.id], u = this.#model(this.id).userData, now = performance.now();
+    this.kick = w.auto ? 0.5 : w.burst ? 0.55 : 1; this.shotAt = now; this.flashUntil = now + (u.energy ? 90 : 45); this.flash.rotation.z = Math.random() * 6; this.tilt = (Math.random() - 0.5) * 0.5;
+    const color = u.energy ? u.glow : 0xffffff; this.flash.material.color.set(color); this.tracer.material.color.set(u.energy ? u.glow : 0xffd9a0);
+    if (!u.noShell) {
+      const s = this.shells[this.shellNo++ % this.shells.length], g = this.#model(this.id); g.updateMatrixWorld();
+      s.position.set(0.05, 0.03, -0.05).applyMatrix4(g.matrixWorld); s.material = u.shell ? this.shellMats.hull : this.shellMats.brass; s.scale.setScalar(u.shell ? 1.5 : 1);
+      s.userData.v.set(0.7 + Math.random() * 0.5, 1 + Math.random() * 0.5, 0.2 + Math.random() * 0.3); s.userData.w = 14 + Math.random() * 12; s.userData.until = now + 900; s.visible = true;
+    }
+  }
   reload(ms) { this.reloadAt = performance.now(); this.reloadMs = ms; }
   openChest(ms) { this.chestAt = performance.now(); this.chestMs = ms; }
   closeChest() { this.chestAt = 0; }
   resize() {
-    const w = innerWidth, h = innerHeight;
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    const { clientWidth: w, clientHeight: h } = this.canvas;
+    if (!w || !h) return;
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, this.canvas.parentElement?.id === 'gun' ? 1.5 : 2));
     this.renderer.setSize(w, h, false);
-    this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
+    this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
   }
-  render(aiming) {
-    const now = performance.now(), dt = Math.min(0.05, (now - this.last) / 1000); this.last = now;
-    this.recoil *= Math.exp(-dt * 11);
-    this.aim += ((aiming ? 1 : 0) - this.aim) * (1 - Math.exp(-dt * 16));
-    const g = this.models[this.id], a = this.aim;
-    const p = this.reloadAt ? (now - this.reloadAt) / this.reloadMs : 1;
-    const dip = p < 1 ? Math.sin(Math.PI * Math.min(1, Math.max(0, p))) : 0;
-    const c = this.chestAt ? (now - this.chestAt) / this.chestMs : 9;
-    this.chest.visible = c < 1.35;
-    if (this.chest.visible) {
-      const rise = Math.min(1, c * 5), open = Math.min(1, Math.max(0, (c - 0.45) * 2.6));
-      this.chest.position.set(0, -0.75 + rise * 0.45, -1.35);
-      this.chest.rotation.set(0.3, Math.sin(c * 30) * 0.06 * (1 - open), 0);
-      this.chest.userData.lid.rotation.x = -1.9 * open;
-      this.chest.userData.glow.visible = open > 0;
-      this.chest.userData.glow.scale.setScalar(open || 0.01);
-      this.chest.userData.glow.rotation.z = now / 700;
-    }
-    const side = Math.min(0.42, 0.24 * this.camera.aspect);
-    const sway = Math.sin(now / 900) * 0.005;
-    g.position.set(side * (1 - a * 0.45), -0.33 - a * 0.05 - dip * 0.12 + sway, -0.72 + this.recoil * 0.13);
-    g.rotation.set(this.recoil * 0.16 + dip * 0.35, 0.2 * (1 - a * 0.4), -dip * 0.5);
-    const { mag, magY, pump, muzzle } = g.userData;
-    if (pump) pump.position.z = -0.5 + Math.max(0, Math.sin(Math.min(1, dip + this.recoil) * Math.PI)) * 0.13;
-    else mag.position.y = magY - dip * 0.35;
-    this.flash.visible = now < this.flashUntil;
-    if (this.flash.visible) { g.updateMatrixWorld(); this.flash.position.set(...muzzle).applyMatrix4(g.matrixWorld); }
-    g.visible = !this.chest.visible;
+  #tick() { const now = performance.now(), dt = Math.min(0.05, (now - this.last) / 1000); this.last = now; return [now, dt]; }
+
+  /** 動く部品: 遊底、ポンプ、弾倉、回転銃身。 */
+  #animateParts(g, now, dt, reload, firing) {
+    const { bolt, pump, mag, spin, spins } = g.userData, since = (now - this.shotAt) / 1000, auto = WEAPONS[this.id].auto;
+    const back = Math.max(pulse(since, 0, 0.02, 0.03, auto ? 0.07 : 0.14), pulse(reload, 0.8, 0.86, 0.9, 0.95));
+    if (bolt) bolt.position.z = bolt.userData.home.z + (this.id === 'sniper' ? Math.max(pulse(since, 0.35, 0.55, 0.65, 0.9), pulse(reload, 0.8, 0.86, 0.9, 0.95)) * 0.16 : back * 0.09);
+    if (pump) pump.position.z = pump.userData.home.z + Math.max(pulse(since, 0.25, 0.4, 0.45, 0.62), pulse(reload * 4 % 1, 0.1, 0.4, 0.5, 0.9) * (reload > 0 && reload < 1)) * 0.17;
+    if (mag && this.id !== 'crossbow') { mag.position.y = mag.userData.home.y - pulse(reload, 0.12, 0.32, 0.5, 0.72) * 0.55; mag.position.z = mag.userData.home.z + pulse(reload, 0.12, 0.32, 0.5, 0.72) * 0.08; }
+    if (mag && this.id === 'crossbow') mag.visible = since > 0.55;
+    if (spin && spins) { this.spin += ((firing ? 34 : 0) - this.spin) * (1 - Math.exp(-dt * (firing ? 5 : 1.6))); spin.rotation.z += this.spin * dt; }
+    else if (spin && since < 0.18) spin.rotation.z += (Math.PI / 3 / 0.18) * dt; // 1発ごとに1室ぶん回す
+  }
+  #animateChest(now, menu) {
+    const c = this.chestAt ? (now - this.chestAt) / this.chestMs : 9, on = c < 1.35;
+    this.chest.visible = on; this.chestGlow.visible = false;
+    if (!on) return false;
+    const rise = ease(clamp01(c * 4)), open = ease(clamp01((c - 0.45) * 2.2)), z = menu ? -2.1 : -1.5;
+    this.chest.position.set(0, -0.8 + rise * (menu ? 0.72 : 0.5), z);
+    this.chest.rotation.set(0.32, -0.45 + Math.sin(c * 34) * 0.05 * rise * (1 - open), Math.sin(c * 41) * 0.03 * (1 - open));
+    this.chest.userData.lid.rotation.x = -1.9 * open;
+    if (open > 0) { this.chestGlow.visible = true; this.chestGlow.position.set(0, this.chest.position.y + 0.16, z + 0.02); this.chestGlow.scale.setScalar(open * 1.15); }
+    return true;
+  }
+  #light(x, y, z) { this.sun.target.position.set(x, y, z); this.sun.position.set(x - 1.3, y + 2.6, z + 1.4); }
+
+  /** 対戦中の構え。 */
+  render(aiming, firing = false) {
+    const [now, dt] = this.#tick(), g = this.#model(this.id), u = g.userData;
+    this.renderer.toneMappingExposure = 1.05; this.camera.fov = 50; this.camera.position.set(0, 0, 0); this.camera.rotation.set(0, 0, 0); this.camera.updateProjectionMatrix();
+    this.kick *= Math.exp(-dt * 17); this.recoil += (this.kick - this.recoil) * (1 - Math.exp(-dt * 38));
+    this.aim += ((aiming ? 1 : 0) - this.aim) * (1 - Math.exp(-dt * 15));
+    const a = ease(this.aim), p = this.reloadAt ? (now - this.reloadAt) / this.reloadMs : 1, tip = pulse(p, 0, 0.16, 0.76, 0.98), raise = 1 - ease(clamp01((now - this.equipAt) / 320));
+    const side = Math.min(u.small ? 0.26 : 0.3, (u.small ? 0.19 : 0.23) * this.camera.aspect), t = now / 1000;
+    const bx = Math.sin(t * 0.9) * 0.004 * (1 - a * 0.7), by = Math.sin(t * 1.8) * 0.004 * (1 - a * 0.7);
+    g.position.set(side * (1 - a * 0.55) + bx - tip * 0.04, -0.27 - a * 0.015 - tip * 0.03 - raise * 0.4 + by, (u.small ? -0.62 : -0.68) + this.recoil * 0.1);
+    g.rotation.set(this.recoil * 0.13 + tip * 0.3 - raise * 0.7, 0.13 * (1 - a * 0.6) + this.recoil * (this.tilt ?? 0) * 0.08 + tip * 0.35, -tip * 0.55 + this.recoil * (this.tilt ?? 0) * 0.12);
+    g.scale.setScalar(1);
+    this.#light(g.position.x, g.position.y, g.position.z - 0.3);
+    this.#animateParts(g, now, dt, p, firing);
+    const chest = this.#animateChest(now, false); g.visible = !chest; g.updateMatrixWorld();
+    const muzzle = new T.Vector3(...u.muzzle).applyMatrix4(g.matrixWorld), lit = now < this.flashUntil && !chest;
+    this.flash.visible = lit && !u.noFlash; this.flash.position.copy(muzzle); this.flash.scale.setScalar(u.energy ? 0.55 : u.small ? 0.7 : 1);
+    this.tracer.visible = now - this.shotAt < (u.energy ? 130 : 55) && !chest;
+    if (this.tracer.visible) { const far = new T.Vector3(0, 0, -14); this.tracer.position.copy(muzzle); this.tracer.lookAt(muzzle.clone().multiplyScalar(2).sub(far)); this.tracer.scale.set(u.energy ? 2.4 : 1, u.energy ? 2.4 : 1, muzzle.distanceTo(far)); this.tracer.material.opacity = u.energy ? 0.95 : 0.55; }
+    for (const s of this.shells) if (s.visible) { const d = s.userData; d.v.y -= 6 * dt; s.position.addScaledVector(d.v, dt); s.rotation.x += d.w * dt; s.rotation.z += d.w * 0.7 * dt; if (now > d.until) s.visible = false; }
     this.renderer.render(this.scene, this.camera);
   }
+
+  /** メニューでの展示。横に引くと回せる。 */
+  renderStage() {
+    const [now, dt] = this.#tick(), g = this.#model(this.id), chest = this.#animateChest(now, true);
+    this.#hideEffects(); this.renderer.toneMappingExposure = 1.45; this.drag *= Math.exp(-dt * 3); this.turn += this.drag * dt; if (!this.held) this.turn += (Math.round(this.turn / (Math.PI * 2)) * Math.PI * 2 - this.turn) * (1 - Math.exp(-dt * 0.8));
+    this.#animateParts(g, now, dt, 1, false);
+    if (chest) { this.camera.fov = 38; this.camera.position.set(0, 0, 0); this.camera.rotation.set(0, 0, 0); this.camera.updateProjectionMatrix(); this.#light(0, 0, -2.1); }
+    else this.#pose(g, this.turn + Math.sin(now / 2600) * 0.16, 1 - 0.12 * (1 - ease(clamp01((now - this.equipAt) / 380))));
+    g.visible = !chest;
+    this.renderer.render(this.scene, this.camera);
+  }
+  #hideEffects() { this.flash.visible = this.tracer.visible = false; for (const s of this.shells) s.visible = false; }
+  // 銃口を左上に向けて、画面いっぱいに収める
+  #pose(g, turn, scale = 1) {
+    const box = (g.userData.bounds ??= this.#bounds(g)), a = this.camera.aspect;
+    g.scale.setScalar(scale); g.rotation.set(0, 0, 0); g.position.set(0, 0, 0);
+    const fov = 16, span = box.max - box.min, h = box.top - box.bottom, half = Math.tan((fov * Math.PI) / 360), d = Math.max((span * 1.04) / 2 / (half * a), (h * 1.3) / 2 / half) + 0.4;
+    g.position.set(0, -(box.top + box.bottom) / 2 * scale, ((box.max + box.min) / 2) * scale);
+    const yaw = -Math.PI / 2 + 0.36 + turn;
+    this.camera.fov = fov; this.camera.position.set(Math.sin(yaw) * d, d * 0.09, -Math.cos(yaw) * d); this.camera.up.set(0, 1, 0); this.camera.lookAt(0, 0, 0); this.camera.rotateZ(-0.09); this.camera.updateProjectionMatrix();
+    this.sun.target.position.set(0, 0, 0); this.sun.position.set(-0.8, 2.6, 1).add(this.camera.position.clone().multiplyScalar(0.25));
+  }
+  #bounds(g) {
+    let min = 9, max = -9, top = -9, bottom = 9; g.position.set(0, 0, 0); g.rotation.set(0, 0, 0); g.scale.setScalar(1); g.updateMatrixWorld(true);
+    g.traverse((o) => { if (!o.isMesh) return; o.geometry.computeBoundingBox(); const b = o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld); min = Math.min(min, -b.max.z); max = Math.max(max, -b.min.z); top = Math.max(top, b.max.y); bottom = Math.min(bottom, b.min.y); });
+    return { min, max, top, bottom };
+  }
+
+  /** 一覧に並べる静止画。いったん小さく描いて画像にし、元の表示に戻す。 */
+  thumbnail(id, skin) {
+    const shown = this.id, skinNow = this.#model(shown).userData.skin, at = this.equipAt, re = this.reloadAt, c = this.canvas, [w, h] = [c.width, c.height], asp = this.camera.aspect;
+    this.renderer.setPixelRatio(1); this.renderer.setSize(360, 180, false); this.camera.aspect = 2; this.setWeapon(id, skin);
+    const wasChest = this.chest.visible; this.chest.visible = this.chestGlow.visible = false; this.#hideEffects();
+    const m = this.#model(id); m.visible = true; for (const k of ['bolt', 'pump', 'mag']) if (m.userData[k]) { m.userData[k].position.copy(m.userData[k].userData.home); m.userData[k].visible = true; }
+    this.#pose(m, 0); this.renderer.toneMappingExposure = 1.8; this.renderer.render(this.scene, this.camera);
+    const url = c.toDataURL('image/webp', 0.9);
+    this.renderer.setSize(w, h, false); this.camera.aspect = asp; this.setWeapon(shown, skinNow); this.equipAt = at; this.reloadAt = re; this.chest.visible = wasChest;
+    this.resize();
+    return url;
+  }
+}
+
+let shared = null;
+/** 描画器は1つだけ作り、画面の間で移して使う(スマホではWebGLを複数持つと重い)。 */
+export const gunView = () => (shared ??= new GunView());
+const thumbs = new Map();
+let queue = Promise.resolve();
+/** 画像をimgに入れる。まとめて描くと画面が固まるので、1コマに1枚ずつ描く。 */
+export function setThumbnail(img, id, skin = 'standard') {
+  const key = `${id}|${skin}`; img.dataset.key = key; img.alt = '';
+  if (thumbs.has(key)) { img.src = thumbs.get(key); return; }
+  queue = queue.then(() => gunView().ready).then(() => new Promise((r) => requestAnimationFrame(r))).then(() => {
+    if (img.dataset.key !== key) return;
+    if (!thumbs.has(key)) thumbs.set(key, gunView().thumbnail(id, skin));
+    img.src = thumbs.get(key);
+  });
 }

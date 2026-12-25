@@ -47,13 +47,19 @@ test('部屋コード', () => {
 });
 test('宝箱の中身は役に立つものだけ', () => {
   for (let r = 0; r < 1; r += 0.01) {
-    assert.notEqual(drawLoot(r, { hp: 100, armor: 0 }), 'medkit');
-    assert.notEqual(drawLoot(r, { hp: 50, armor: 50 }), 'armor');
+    assert.notEqual(drawLoot(() => r, { hp: 100, armor: 0 }), 'medkit');
+    assert.notEqual(drawLoot(() => r, { hp: 50, armor: 50 }), 'armor');
   }
-  assert.equal(drawLoot(0.999, { hp: 50, armor: 0 }), 'legend');
+  assert.equal(drawLoot(() => 0.999, { hp: 50, armor: 0 }), 'legend');
 });
 test('アーマーが先に減る。強化弾は1.5倍', () => {
   assert.deepEqual(applyDamage(100, 50, 65), { hp: 85, armor: 0 });
   assert.deepEqual(applyDamage(10, 0, 65), { hp: 0, armor: 0 });
   assert.equal(damageFor('sniper', 'head', 1, true), 150);
+});
+test('限定武器は選んだものだけが出て、所持中は重ねて出ない', () => {
+  const full = { hp: 100, armor: 0 };
+  const got = new Set(Array.from({ length: 200 }, (_, i) => drawLoot(() => i / 200, full, ['lmg', 'railgun'])));
+  assert.ok(got.has('weapon:lmg') && got.has('weapon:railgun') && !got.has('weapon:smg'));
+  for (let r = 0; r < 1; r += 0.01) assert.ok(!drawLoot(() => r, { ...full, special: 'lmg' }, ['lmg']).startsWith('weapon'));
 });

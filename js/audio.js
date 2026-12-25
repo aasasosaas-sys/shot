@@ -21,19 +21,25 @@ function output() {
   return master;
 }
 
-function burst(dur, freq, vol, type = 'lowpass', delay = 0) {
+function burst(dur, freq, vol, type = 'lowpass', delay = 0, to = output) {
   if (!ctx) return;
   const t = ctx.currentTime + delay, s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
   s.buffer = noise; f.type = type; f.frequency.setValueAtTime(freq, t); f.frequency.exponentialRampToValueAtTime(freq / 6, t + dur);
   g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-  s.connect(f).connect(g).connect(output()); s.start(t, Math.random() * 0.3, dur);
+  s.connect(f).connect(g).connect(to()); s.start(t, Math.random() * 0.3, dur);
 }
-function tone(from, to, dur, vol, type = 'square', delay = 0) {
+/** 左右(-1〜1)を決めた出口。 */
+function side(pan) {
+  if (!ctx?.createStereoPanner) return output;
+  const p = ctx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan)); p.connect(output());
+  return () => p;
+}
+function tone(from, to, dur, vol, type = 'square', delay = 0, into = output) {
   if (!ctx) return;
   const t = ctx.currentTime + delay, o = ctx.createOscillator(), g = ctx.createGain();
   o.type = type; o.frequency.setValueAtTime(from, t); o.frequency.exponentialRampToValueAtTime(to, t + dur);
   g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-  o.connect(g).connect(output()); o.start(t); o.stop(t + dur);
+  o.connect(g).connect(into()); o.start(t); o.stop(t + dur);
 }
 
 export const sfx = {
@@ -45,6 +51,9 @@ export const sfx = {
   launcher() { tone(150, 45, 0.18, 0.7, 'triangle'); burst(0.12, 900, 0.5); burst(0.7, 1500, 0.8, 'lowpass', 0.28); tone(70, 28, 0.6, 0.6, 'triangle', 0.28); },
   bow() { burst(0.12, 1800, 0.5, 'bandpass'); tone(420, 90, 0.18, 0.35, 'triangle'); },
   rail() { tone(180, 2400, 0.12, 0.25, 'sawtooth'); tone(2600, 60, 0.6, 0.4, 'sawtooth', 0.1); burst(0.7, 7000, 0.6, 'lowpass', 0.1); },
+  pop() { tone(620, 1500, 0.07, 0.22, 'sine'); burst(0.05, 5200, 0.22, 'highpass'); },
+  /** ゾンビのうなり声。panは聞こえる向き。 */
+  groan(pan = 0, dying = false) { if (!ctx) return; const to = side(pan), f = 82 + Math.random() * 40; tone(f * 1.25, f * (dying ? 0.45 : 0.8), dying ? 0.6 : 0.95, 0.22, 'sawtooth', 0, to); tone(f * 1.32, f * 0.7, 0.8, 0.14, 'square', 0.05, to); burst(0.8, 620, 0.35, 'bandpass', 0, to); },
   empty() { tone(1400, 900, 0.03, 0.15); },
   reload(ms) { for (const p of [0.1, 0.6, 0.85]) burst(0.06, 4500, 0.3, 'highpass', (ms / 1000) * p); },
   hit() { tone(1500, 1300, 0.06, 0.2, 'sine'); },

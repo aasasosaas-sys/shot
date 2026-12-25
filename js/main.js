@@ -12,6 +12,8 @@ import { compare, zoneWeights, lookalikes, averageSignature, cleanSignature } fr
 import { Locator, sight, wrap } from './locate.js';
 import { REWARD, SKINS } from './collection.js';
 import { loadGun, deck, loadout, skinOf, earn, openHome, openArmory, closeStage } from './armory.js';
+import { SHOT_EVERY } from './drill.js';
+import { Training, renderTraining, showResult as showDrillResult } from './training.js';
 import qrcode from '../vendor/qrcode.js';
 
 const $ = (id) => document.getElementById(id);
@@ -21,6 +23,7 @@ const store = { get: (k) => { try { return localStorage.getItem(`arsabage.${k}`)
 const vision = new Vision($('cam'));
 const net = new Net();
 const voice = new Voice(net);
+const training = new Training();
 let gunView = null;
 let wakeLock = null;
 let timers = [];
@@ -69,7 +72,8 @@ function show(id) {
   $('lobby').hidden = id !== 'lobby';
   $('armory').hidden = id !== 'armory';
   $('settings').hidden = id !== 'settings';
-  $('back').hidden = id !== 'armory' && id !== 'settings';
+  $('drill').hidden = id !== 'drill';
+  $('back').hidden = !['armory', 'settings', 'drill'].includes(id);
   $('gear').hidden = id === 'settings';
   $('menu').dataset.view = id ?? '';
   if (id !== 'home' && id !== 'armory') closeStage();
@@ -124,13 +128,15 @@ function loadModel() {
   }).catch((err) => { if (e === epoch) { backHome(); message(err.message); } });
 }
 
-const toArmory = (slot, tab) => { message(); show('armory'); openArmory(slot, tab); scrollTo(0, 0); };
+/** 準備している間にほかの画面へ移ったら、あとから勝手に始めない。 */
+const cancelStart = () => { if (starting && !S.role) { epoch++; if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); } };
+const toArmory = (slot, tab) => { cancelStart(); message(); show('armory'); openArmory(slot, tab); scrollTo(0, 0); };
 $('toArmory').onclick = () => toArmory(0);
 $('toArmory').addEventListener('open', (e) => toArmory(e.detail));
 $('toGacha').onclick = () => { if (!S.role) toArmory(0, 'gacha'); };
-const goBack = () => { message(); if (S.role) { show('lobby'); renderLobby(); } else { show('home'); openHome(); } };
+const goBack = () => { cancelStart(); message(); if (S.role) { show('lobby'); renderLobby(); } else { show('home'); openHome(); } };
 $('back').onclick = goBack;
-const toSettings = () => { message(); show('settings'); scrollTo(0, 0); };
+const toSettings = () => { cancelStart(); message(); show('settings'); scrollTo(0, 0); };
 $('gear').onclick = toSettings;
 $('editLayout').onclick = () => {
   show(null); renderChest();
@@ -160,7 +166,71 @@ $('joinForm').onsubmit = (ev) => {
     enterLobby();
   });
 };
-$('practice').onclick = () => guarded($('practice'), async (e) => {
+const toDrill = () => { message(); $('drillResult').hidden = true; show('drill'); renderTraining(); scrollTo(0, 0); };
+$('practice').onclick = toDrill;
+const startDrill = (kind, button) => guarded(button, async (e) => {
+  const prepared = prepare();
+  goFullscreen();
+  await prepared;
+  await training.load(gunView);
+  if (e !== epoch) return;
+  S.role = 'solo'; S.mode = 'ffa'; S.myId = 'p0'; S.players = [newPlayer('p0', S.myName, true)]; S.score = {}; S.drill = kind;
+  document.body.classList.add('drill');
+  keepAwake(); S.phase = 'countdown';
+  training.begin(kind); $('life').hidden = kind === 'range';
+  document.body.classList.toggle('range', kind === 'range'); document.body.classList.toggle('hold', !!training.drill.hold);
+  enterGame(); resetRound(); renderChest(); $('effects').textContent = '';
+  for (let i = 0; i < 3; i++) later(() => { banner(String(3 - i), training.pose.sensed ? (training.drill.hold ? '照準を球に合わせ続ける。撃たなくていい' : '正面を向いて構えて') : '画面を指でなぞって見回す'); sfx.tick(); haptic('tick'); }, i * 1000);
+  later(() => { S.phase = 'fight'; training.go(); banner('GO'); sfx.go(); haptic('go'); later(() => { if ($('banner').children[0].textContent === 'GO') banner(); }, 700); }, 3000);
+});
+$('startRange').onclick = () => startDrill('range', $('startRange'));
+$('startZombie').onclick = () => startDrill('zombie', $('startZombie'));
+/** 練習を終えて、成績とコインを見せる。 */
+function leaveDrill() {
+  const r = training.settle();
+  if (r?.coins) earn(r.coins);
+  backHome();
+  toDrill();
+  if (r && (r.drill.shots || r.drill.onTime || r.drill.over)) showDrillResult(r);
+}
+let drillAt = 0, groanAt = 0;
+function tickDrill(now) {
+  const dt = Math.min(0.1, Math.max(0, (now - drillAt) / 1000)), d = training.drill, { videoWidth: vw, videoHeight: vh } = $('cam'); drillAt = now;
+  const W = innerWidth, H = innerHeight, side = vw ? Math.min(vw, vh) * Math.max(W / vw, H / vh) : Math.min(W, H);
+  const focal = 1.34 * side * vision.zoom, fov = (Math.atan(H / 2 / focal) * 360) / Math.PI, half = Math.atan(W / 2 / focal);
+  const events = training.frame(dt, { running: S.phase === 'fight', centering: S.phase === 'countdown', fov, aspect: W / H, video: $('cam') });
+  for (const e of events) {
+    if (e.type === 'pop') sfx.tick();
+    if (e.type === 'spawn') sfx.groan(Math.sin(e.angle - training.pose.yaw));
+    if (e.type === 'wave' && S.phase === 'fight') { const text = `ウェーブ${e.wave}`; banner(text, e.wave === 1 ? 'ゾンビが床から出てくる。その場で回って撃つ' : ''); later(() => { if ($('banner').children[0].textContent === text) banner(); }, 1800); }
+    if (e.type === 'clear') { banner(`ウェーブ${e.wave} クリア`, `+${e.bonus}点 ・ HP回復`); sfx.loot(); haptic('loot'); }
+    if (e.type === 'bite') { sfx.hurt(); haptic(d.hp ? 'hurt' : 'down'); shake([$('cam'), $('gun')], d.hp ? 11 : 18, d.hp ? 260 : 480); const el = $('hurt'); el.className = ''; void el.offsetWidth; el.className = 'show'; }
+    if (e.type === 'end') { S.phase = 'result'; S.firing = false; setAim(false); banner(d.kind === 'range' ? '終了' : 'やられた', `${Math.round(d.score).toLocaleString('ja-JP')}点`); (d.kind === 'range' ? sfx.win : sfx.lose)(); haptic(d.kind === 'range' ? 'win' : 'lose'); later(leaveDrill, 2200); }
+  }
+  if (d.kind === 'zombie') {
+    if (now > groanAt) { groanAt = now + 1800 + Math.random() * 2200; const z = d.zombies.filter((z) => !z.dead)[0]; if (z && S.phase === 'fight') sfx.groan(Math.sin(z.angle - training.pose.yaw)); }
+    const t = d.threats(training.pose.yaw, half); for (const k of ['left', 'right']) { const el = $(`${k}Threat`); el.hidden = t[k] === Infinity; el.classList.toggle('near', t[k] < 2); }
+  }
+  const text = d.kind !== 'range' ? '' : d.hold ? `命中 ${Math.round(d.accuracy * 100)}%` : d.streak > 2 ? `${d.streak}連続` : '';
+  if ($('effects').textContent !== text) $('effects').textContent = text;
+  const clock = d.kind === 'range' ? Math.ceil(d.left) : d.wave;
+  if (S.hp !== (d.hp ?? MAX_HP) || Number($('myScore').textContent) !== Math.round(d.score) || Number($('foeScore').textContent) !== clock) { S.hp = d.hp ?? MAX_HP; renderHud(); }
+}
+function drillShot() {
+  const hit = training.shoot(S.weapon);
+  if (!hit) return;
+  const el = $('marker'); el.className = hit.head ? 'head' : ''; void el.offsetWidth; el.classList.add('show');
+  if (S.drill === 'zombie') (hit.head ? sfx.head : sfx.hit)();
+  haptic(hit.killed && S.drill === 'zombie' ? 'kill' : hit.head ? 'head' : 'hit');
+  showDamage({ dmg: S.drill === 'range' ? hit.points : hit.dmg, zone: hit.head ? 'head' : 'body' });
+}
+// 向きセンサーが使えないときは、画面をなぞって見回す
+let look = null;
+$('hud').addEventListener('pointerdown', (e) => { if (S.drill && !training.pose.sensed && e.target === $('hud')) look = { id: e.pointerId, x: e.clientX, y: e.clientY }; });
+$('hud').addEventListener('pointermove', (e) => { if (!look || e.pointerId !== look.id) return; const k = 1.4 / innerHeight / vision.zoom; training.pose.drag((e.clientX - look.x) * k, (e.clientY - look.y) * k); look.x = e.clientX; look.y = e.clientY; });
+for (const t of ['pointerup', 'pointercancel']) addEventListener(t, (e) => { if (look?.id === e.pointerId) look = null; });
+
+$('startPerson').onclick = () => guarded($('startPerson'), async (e) => {
   const prepared = prepare();
   goFullscreen();
   await prepared;
@@ -325,6 +395,7 @@ function backHome() {
   net.close();
   vision.stop(); if (!starting) vision.closeCamera();
   S.role = null; S.phase = 'menu';
+  if (S.drill) { S.drill = null; training.end(); document.body.classList.remove('drill', 'range', 'hold'); $('leftThreat').hidden = $('rightThreat').hidden = true; $('life').hidden = false; look = null; }
   S.players = []; S.myReady = false; S.scanId = null; waiting.clear();
   document.body.classList.remove('scanning');
   setAim(false); S.firing = false;
@@ -541,7 +612,7 @@ function enterGame() {
   gunView.mount($('gun'));
   gunView.prepare([...S.slots, ...deck()].map((id) => [id, skinOf(id)]));
   vision.readColors = S.players.length > 2;
-  vision.start();
+  if (!S.drill) vision.start(); // 的やゾンビには人物検出を使わない
   startLoop();
 }
 function resetRound() {
@@ -554,7 +625,7 @@ function resetRound() {
 }
 function setAim(on) {
   S.aiming = on;
-  const w = WEAPONS[S.weapon];
+  const w = S.drill === 'range' ? { zoom: 2 } : WEAPONS[S.weapon]; // エイム練習は、どの銃でも同じ条件
   vision.zoom = on ? w.zoom : 1;
   $('cam').style.transform = on ? `scale(${w.zoom})` : '';
   document.body.classList.toggle('scoped', on && !!w.scope);
@@ -564,14 +635,14 @@ const pace = () => (performance.now() < S.rapidUntil ? 0.75 : 1);
 const canAct = () => S.phase === 'fight' && S.hp > 0;
 function reload() {
   const w = WEAPONS[S.weapon];
-  if (w.limited || S.reloading || S.opening || S.ammo[S.weapon] === w.mag || !['fight', 'countdown'].includes(S.phase)) return;
+  if (S.drill === 'range' || w.limited || S.reloading || S.opening || S.ammo[S.weapon] === w.mag || !['fight', 'countdown'].includes(S.phase)) return;
   const ms = w.reload * pace();
   S.reloading = performance.now() + ms;
   if (!w.auto) { S.firing = false; S.burstLeft = 0; }
   setAim(false); sfx.reload(ms); gunView.reload(ms); renderHud();
 }
 function swapWeapon() {
-  if (S.opening || !['fight', 'countdown'].includes(S.phase)) return;
+  if (S.drill === 'range' || S.opening || !['fight', 'countdown'].includes(S.phase)) return;
   const ids = S.special ? [...S.slots, S.special] : S.slots;
   equip(ids[(ids.indexOf(S.weapon) + 1) % ids.length]); haptic('tap');
 }
@@ -583,6 +654,7 @@ function equip(id) {
 }
 function shoot(now) {
   const w = WEAPONS[S.weapon];
+  if (S.drill === 'range') { S.firing = false; S.burstLeft = 0; S.nextShot = now + SHOT_EVERY; sfx.pistol(); gunView.fire(); haptic('pistol'); drillShot(); return; }
   if (w.burst) { S.burstLeft = (S.burstLeft || w.burst) - 1; if (!S.burstLeft) S.firing = false; }
   else if (!w.auto || S.released) S.firing = false;
   if (w.limited && S.ammo[S.weapon] === 0) return; // 消えるのを待っている
@@ -591,7 +663,8 @@ function shoot(now) {
   S.ammo[S.weapon]--;
   sfx[w.sound](); gunView.fire(); haptic(w.sound); if (!w.auto && !w.burst) shake([$('cam')], w.body >= 40 ? 5 : 2, 160);
   $('cross').animate([{ transform: 'scale(1.7)' }, { transform: 'none' }], 130);
-  const target = acquire();
+  if (S.drill) drillShot();
+  const target = S.drill ? null : acquire();
   if (target?.enemy) {
     const hit = { t: 'hit', to: target.id, weapon: S.weapon, zone: target.zone, size: target.size, boost: now < S.boostUntil };
     if (S.role === 'solo') practiceHit(hit); else toHost(hit);
@@ -694,7 +767,7 @@ function takeHit(m) {
 
 /* ---------- 宝箱 ---------- */
 const moving = () => ['countdown', 'fight'].includes(S.phase);
-const motion = watchSteps(() => { if (!moving()) return; locator.walked(S.myId, STEP_METERS); meters += STEP_METERS; addProgress(STEP_METERS / CHEST_METERS); });
+const motion = watchSteps(() => { if (!moving() || S.drill) return; locator.walked(S.myId, STEP_METERS); meters += STEP_METERS; addProgress(STEP_METERS / CHEST_METERS); });
 let chestTick = 0, sensorShown = false;
 
 function resetChests() { S.chests = 0; S.progress = 0; chestTick = performance.now(); renderChest(); }
@@ -708,6 +781,7 @@ function addProgress(p) {
   renderChest();
 }
 function openChest() {
+  if (S.drill) { training.pose.recenter(); haptic('tap'); return; } // 練習では、的の向きを合わせ直すボタンになる
   if (!canAct() || !S.chests || S.opening) return;
   S.chests--; S.opening = performance.now() + CHEST_OPEN_MS;
   S.firing = false; S.burstLeft = 0; S.reloading = 0; setAim(false);
@@ -748,6 +822,7 @@ function tickChest(now) {
 }
 function renderChest() {
   const el = $('chest'), rest = 1 - S.progress;
+  if (S.drill) { el.classList.remove('has'); el.children[0].textContent = '正面を合わせる'; el.children[1].textContent = '向きがずれたら押す'; el.children[2].style.width = '0'; return; }
   el.classList.toggle('has', S.chests > 0);
   el.children[0].textContent = S.chests ? `宝箱を開ける ×${S.chests}` : '宝箱';
   el.children[1].textContent = S.chests >= CHEST_MAX ? 'これ以上持てない' : motion.alive ? `次まで約${Math.ceil(rest * CHEST_METERS)}m歩く` : `次まで${Math.ceil(rest * CHEST_FALLBACK_MS / 1000)}秒`;
@@ -770,6 +845,11 @@ function renderHud() {
   $('ammo').children[1].textContent = S.reloading ? '…' : S.ammo[S.weapon];
   $('ammo').lastElementChild.textContent = w.mag;
   $('ammo').classList.toggle('empty', !S.reloading && S.ammo[S.weapon] <= w.mag * 0.2);
+  if (S.drill) {
+    const d = training.drill, range = d.kind === 'range';
+    $('myName').textContent = 'スコア'; $('myScore').textContent = Math.round(d.score); $('foeScore').textContent = range ? Math.ceil(d.left) : d.wave; $('foeName').textContent = range ? '残り秒' : 'ウェーブ';
+    return;
+  }
   const mySide = sideOf(me(), S.mode), foes = S.players.filter((p) => sideOf(p, S.mode) !== mySide);
   $('myScore').textContent = S.score[mySide] ?? 0;
   if (S.mode === 'team') {
@@ -805,11 +885,17 @@ function loop() {
   if (S.phase === 'scan') { tickScan(); return; }
   const now = performance.now();
   if (S.reloading && now >= S.reloading) { S.reloading = 0; S.ammo[S.weapon] = WEAPONS[S.weapon].mag; haptic('reload'); renderHud(); }
-  tickChest(now);
+  if (S.drill) tickDrill(now); else tickChest(now);
+  if (!S.role) return; // 練習が終わって画面を離れた
   // 撃てない間に押した単発は、少しだけ待って撃つ。あとから勝手に撃たない
   if (S.firing && !S.burstLeft && (S.released || !WEAPONS[S.weapon].auto) && now - S.pressedAt > 250) S.firing = false;
   if (S.firing && canAct() && !S.reloading && !S.opening && now >= S.nextShot) shoot(now);
 
+  if (S.drill) {
+    $('cross').classList.toggle('lock', S.phase === 'fight' && training.aimed(S.weapon));
+    gunView.render(S.aiming, S.firing && canAct() && S.ammo[S.weapon] > 0);
+    return;
+  }
   recognize();
   const target = acquire();
   $('cross').classList.toggle('lock', !!target?.enemy);
@@ -828,7 +914,7 @@ hold($('aim'), () => { if (!S.reloading && !S.opening && ['fight', 'countdown'].
 hold($('reload'), reload);
 hold($('swap'), swapWeapon);
 hold($('chest'), openChest);
-$('quit').onclick = () => { if (S.role === 'solo' || confirm(S.role === 'host' ? '部屋を閉じると全員の対戦が終わります。閉じますか?' : '対戦をやめて部屋を出ますか?')) backHome(); };
+$('quit').onclick = () => { if (S.drill) leaveDrill(); else if (S.role === 'solo' || confirm(S.role === 'host' ? '部屋を閉じると全員の対戦が終わります。閉じますか?' : '対戦をやめて部屋を出ますか?')) backHome(); };
 for (const t of ['touchmove', 'gesturestart', 'dblclick', 'contextmenu']) document.addEventListener(t, (e) => { if (document.body.classList.contains('live')) e.preventDefault(); }, { passive: false });
 addEventListener('resize', () => { if (!$('hud').hidden) gunView?.resize(); });
 document.addEventListener('visibilitychange', () => {
@@ -840,4 +926,4 @@ document.addEventListener('visibilitychange', () => {
 });
 openHome();
 setupInstall();
-if (params.has('debug')) window.__game = { S, vision, net, locator, voice };
+if (params.has('debug')) window.__game = { S, vision, net, locator, voice, training };

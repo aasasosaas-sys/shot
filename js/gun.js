@@ -153,14 +153,17 @@ export class GunView {
     g.rotation.set(this.recoil * 0.13 + tip * 0.3 - raise * 0.7, 0.13 * (1 - a * 0.6) + this.recoil * (this.tilt ?? 0) * 0.08 + tip * 0.35, -tip * 0.55 + this.recoil * (this.tilt ?? 0) * 0.12);
     g.scale.setScalar(1);
     this.#light(g.position.x, g.position.y, g.position.z - 0.3);
+    const bare = this.world && document.body.classList.contains('scoped'); // スコープをのぞく間は、的だけを描く
     this.#animateParts(g, now, dt, p, firing);
-    const chest = this.#animateChest(now, false); g.visible = !chest; g.updateMatrixWorld();
-    const muzzle = new T.Vector3(...u.muzzle).applyMatrix4(g.matrixWorld), lit = now < this.flashUntil && !chest;
+    const chest = this.#animateChest(now, false); g.visible = !chest && !bare; g.updateMatrixWorld();
+    const muzzle = new T.Vector3(...u.muzzle).applyMatrix4(g.matrixWorld), lit = now < this.flashUntil && !chest && !bare;
     this.flash.visible = lit && !u.noFlash; this.flash.position.copy(muzzle); this.flash.scale.setScalar(u.energy ? 0.55 : u.small ? 0.7 : 1);
-    this.tracer.visible = now - this.shotAt < (u.energy ? 130 : 55) && !chest;
+    this.tracer.visible = now - this.shotAt < (u.energy ? 130 : 55) && !chest && !bare;
     if (this.tracer.visible) { const far = new T.Vector3(0, 0, -14); this.tracer.position.copy(muzzle); this.tracer.lookAt(muzzle.clone().multiplyScalar(2).sub(far)); this.tracer.scale.set(u.energy ? 2.4 : 1, u.energy ? 2.4 : 1, muzzle.distanceTo(far)); this.tracer.material.opacity = u.energy ? 0.95 : 0.55; }
-    for (const s of this.shells) if (s.visible) { const d = s.userData; d.v.y -= 6 * dt; s.position.addScaledVector(d.v, dt); s.rotation.x += d.w * dt; s.rotation.z += d.w * 0.7 * dt; if (now > d.until) s.visible = false; }
-    this.renderer.render(this.scene, this.camera);
+    for (const s of this.shells) if (s.visible) { const d = s.userData; d.v.y -= 6 * dt; s.position.addScaledVector(d.v, dt); s.rotation.x += d.w * dt; s.rotation.z += d.w * 0.7 * dt; if (now > d.until || bare) s.visible = false; }
+    // 練習モードの的やゾンビを先に描き、銃は必ず手前に重ねる
+    if (this.world) { this.renderer.render(this.world.scene, this.world.camera); this.renderer.autoClear = false; this.renderer.clearDepth(); }
+    this.renderer.render(this.scene, this.camera); this.renderer.autoClear = true;
   }
 
   /** メニューでの展示。横に引くと回せる。 */

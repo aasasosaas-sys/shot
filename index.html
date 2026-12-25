@@ -49,6 +49,8 @@
   <button id="mic"></button>
   <button id="quit" aria-label="対戦をやめる">✕</button>
   <div id="talking"></div>
+  <div id="leftThreat" class="threat" hidden></div>
+  <div id="rightThreat" class="threat" hidden></div>
   <div id="effects"></div>
   <div id="feed"></div>
   <div id="ammo"><em></em><b>30</b><span>30</span></div>
@@ -90,7 +92,7 @@
       <input id="code" aria-label="部屋コード" placeholder="部屋コード6文字" autocomplete="off" autocapitalize="characters" spellcheck="false">
       <button>参加する</button>
     </form>
-    <button id="practice" class="quiet">1人で練習する</button>
+    <button id="practice" class="quiet">1人で練習する(エイム・ゾンビ)</button>
     <button id="install">ホーム画面にアプリとして追加</button>
     <p id="installHelp" role="status"></p>
     <details>
@@ -120,6 +122,41 @@
       <div id="prizes" class="cards" aria-live="polite"></div>
       <p class="note"><span id="pity"></span>。重複はコインで戻ります。コインは、宝箱を手に入れる、相手を倒す、対戦を終えるともらえます。課金はありません。</p>
     </div>
+  </section>
+
+  <section id="drill" hidden>
+    <h2>練習</h2>
+    <div id="drillResult" role="status" hidden>
+      <strong id="resultTitle"></strong><b id="resultScore"></b><span id="resultCoins"></span>
+      <dl id="resultRows"></dl>
+      <p id="resultAdvice"></p>
+    </div>
+    <div class="modes">
+      <article>
+        <h3>エイム練習</h3><span id="rangeBest" class="count"></span>
+        <p class="note">宙に浮かぶ球を狙う60秒の練習。速いほど高得点で、外すと減点。弾数は気にしなくて大丈夫です。</p>
+        <div id="aimList" role="radiogroup" aria-label="種目"></div>
+        <p class="note" id="aimNote"></p>
+        <fieldset><legend>球までの距離(遠いほど小さく見える)</legend>
+          <label><input type="radio" name="dist" value="5" checked><span>5m</span></label>
+          <label><input type="radio" name="dist" value="10"><span>10m ×1.5</span></label>
+          <label><input type="radio" name="dist" value="20"><span>20m ×2.2</span></label>
+        </fieldset>
+        <button id="startRange" class="main">エイム練習を始める</button>
+      </article>
+      <article>
+        <h3>ゾンビ</h3><span id="zombieBest" class="count"></span>
+        <p class="note">いまいる部屋の床からゾンビが出てきます。その場で回りながら、近づかれる前に倒します。頭を撃つと大ダメージ。倒すほど次の波が激しくなります。</p>
+        <p class="note">歩き回らずに遊べます。周りの物を片付けてから始めてください。</p>
+        <button id="startZombie" class="main">ゾンビと戦う</button>
+      </article>
+      <article>
+        <h3>人を撃つ練習</h3>
+        <p class="note">カメラに映った人を相手に、対戦と同じ当たり方を試せます。撃破ごとに5コイン。</p>
+        <button id="startPerson">始める</button>
+      </article>
+    </div>
+    <p class="note">得点に応じてコインがもらえます。エイム練習は1回60コイン、ゾンビは250コインまで。自己ベストを更新すると、さらに20コイン。</p>
   </section>
 
   <section id="settings" hidden>

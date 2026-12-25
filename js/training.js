@@ -1,0 +1,84 @@
+// 練習モードの進行。ルール(drill.js)、向き(pose.js)、3D表示(view/drill.js)をつなぐ。
+import { AIMS, Range, Horde, EYE, BEST_BONUS, drillCoins, cleanBest } from './drill.js';
+import { Pose } from './pose.js';
+import { sfx } from './audio.js';
+import { haptic } from './haptics.js';
+
+const $ = (id) => document.getElementById(id), KEY = 'arsabage.best';
+const best = cleanBest((() => { try { return localStorage.getItem(KEY); } catch { return null; } })());
+const chosen = (name) => document.querySelector(`[name=${name}]:checked`).value;
+const rangeKey = () => `aim-${chosen('aim')}-${chosen('dist')}`;
+$('aimList').append(...Object.entries(AIMS).map(([id, a], i) => {
+  const l = document.createElement('label'), input = document.createElement('input'), box = document.createElement('span'), type = document.createElement('small');
+  input.type = 'radio'; input.name = 'aim'; input.value = id; input.checked = i === 0; type.textContent = a.type; box.append(a.name, type); l.append(input, box); return l;
+}));
+
+export function renderTraining() {
+  const mark = (key) => (best[key] ? `自己ベスト ${Math.round(best[key]).toLocaleString('ja-JP')}` : '記録なし');
+  $('rangeBest').textContent = mark(rangeKey()); $('zombieBest').textContent = mark('zombie'); $('aimNote').textContent = AIMS[chosen('aim')].note;
+}
+for (const el of document.querySelectorAll('[name=dist],[name=aim]')) el.onchange = renderTraining;
+
+const ORB = ['#ff5a1f', '#ffb08a', '#ff3a00'];
+export class Training {
+  pose = new Pose(); drill = null; #paid = true;
+  /** 3D表示を読み込んでおく。 */
+  async load(gun) { this.gun = gun; const { DrillView } = await import('./view/drill.js'); this.view ??= new DrillView(gun.scene.environment); }
+  begin(kind) {
+    this.drill = kind === 'zombie' ? new Horde() : new Range({ dist: Number(chosen('dist')), aim: chosen('aim') });
+    this.#paid = false; this.pose.start(); this.view.prepare(this.drill, this.gun.renderer); this.gun.world = this.view;
+  }
+  go() { if (this.drill.kind === 'zombie') this.drill.all = this.pose.sensed; }
+  get eye() { return [this.pose.x, EYE, 0]; }
+  /** 照準の先に何かいるか。 */
+  aimed(weapon) { if (this.drill.over) return false; return this.drill.find(this.eye, this.pose.forward, weapon) !== null; }
+  shoot(weapon) {
+    const hit = this.drill.shoot(this.eye, this.pose.forward, weapon);
+    if (hit) {
+      const zombie = this.drill.kind === 'zombie';
+      this.view.burst(hit.at, hit.killed ? 14 : 6, zombie ? ['#46523a', '#2d1a16', '#6d7458'] : ORB, { size: zombie ? 0.028 : 0.05 * Math.sqrt(this.drill.dist / 5), speed: zombie ? 1.1 : 2.4 });
+      if (!zombie) sfx.pop(); else if (hit.killed) sfx.groan(0, true);
+    }
+    return hit;
+  }
+  /** 1コマ進める。running: 本番中か。centering: 正面を合わせている間か。 */
+  frame(dt, { running, centering, fov, aspect, video }) {
+    const { drill, pose } = this;
+    if (centering) pose.recenter();
+    pose.update(dt);
+    if (drill.aim === 'cover' && !centering) pose.watch(video, performance.now());
+    if (running) drill.update(dt, this.eye, pose.forward);
+    this.view.scene.environment = this.gun.scene.environment; // 描画が失われて復帰すると、作り直されている
+    this.view.sync(drill, pose, fov, aspect, dt);
+    const events = drill.drain();
+    for (const e of events) if (e.type === 'break') { this.view.burst(e.at, 14, ['#2fe07a', '#c4ffd9', '#12b050'], { size: 0.05 * Math.sqrt(drill.dist / 5), speed: 2.4 }); sfx.pop(); }
+    return events;
+  }
+  /** 終わり(または途中でやめた)ときの精算。1回の練習につき1度だけ。 */
+  settle() {
+    if (this.#paid) return null;
+    this.#paid = true;
+    const d = this.drill; d.score = Math.round(d.score);
+    const record = d.score > (best[d.key] ?? 0), first = !best[d.key];
+    if (record) { best[d.key] = d.score; try { localStorage.setItem(KEY, JSON.stringify(best)); } catch { /* プライベートモード */ } }
+    // 記録の更新だけを狙って途中でやめるのを繰り返しても、得をしないように
+    const bonus = record && !first && d.over && (d.kind === 'range' || d.wave >= 3) ? BEST_BONUS : 0;
+    return { drill: d, coins: drillCoins(d) + bonus, bonus, record };
+  }
+  end() { this.pose.stop(); this.view?.clear(); if (this.gun) this.gun.world = null; this.drill = null; }
+}
+
+function aimRows(d) {
+  const pct = ['命中率', `${Math.round(d.accuracy * 100)}%`], pace = [d.aim === 'reflex' ? '平均の反応' : '1個あたり', d.waits.length ? `${d.pace.toFixed(2)}秒` : '-'];
+  if (d.aim === 'track') return [['合っていた時間', `${d.onTime.toFixed(1)}秒`], ['割合', pct[1]]];
+  if (d.aim === 'swap') return [['壊した数', d.hits], pace, ['合っていた割合', pct[1]]];
+  return [['当てた数', d.hits], pct, pace, d.aim === 'reflex' ? ['逃した数', d.expired] : ['最大連続', d.bestStreak]];
+}
+export function showResult(r) {
+  const d = r.drill, zombie = d.kind === 'zombie', rows = zombie ? [['倒した数', `${d.kills}体`], ['ウェーブ', d.wave], ['命中率', `${Math.round(d.accuracy * 100)}%`], ['頭に命中', d.heads]] : aimRows(d);
+  $('resultTitle').textContent = !d.over ? '途中で終了' : r.record ? '自己ベスト更新' : zombie ? 'やられた' : `${d.spec.name} 終了`;
+  $('resultScore').textContent = d.score.toLocaleString('ja-JP'); $('resultCoins').textContent = `+${r.coins}コイン${r.bonus ? `(自己ベスト+${r.bonus}を含む)` : ''}`;
+  $('resultRows').replaceChildren(...rows.map(([k, v]) => { const x = document.createElement('div'), a = document.createElement('dt'), b = document.createElement('dd'); a.textContent = k; b.textContent = v; x.append(a, b); return x; }));
+  $('resultAdvice').textContent = zombie ? '' : d.advice();
+  $('drillResult').hidden = false;
+}

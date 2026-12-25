@@ -89,8 +89,9 @@ function show(id) {
 }
 
 /** カメラ・音・全画面の準備。必ずボタン操作の中から呼ぶ。 */
-async function prepare() {
+async function prepare(full = false) {
   if (needsPermit()) { const from = $('menu').dataset.view; await askPermit(show); show(from); }
+  if (full) goFullscreen(); // 許可画面を読み終えてから
   unlockAudio();
   message();
   S.myName = cleanName($('name').value);
@@ -177,9 +178,7 @@ function showGyroHelp() { $('gyroHelp').hidden = false; }
 const toDrill = () => { message(); $('drillResult').hidden = $('gyroHelp').hidden = true; show('drill'); renderTraining(); scrollTo(0, 0); };
 $('practice').onclick = toDrill;
 const startDrill = (kind, button) => guarded(button, async (e) => {
-  const prepared = prepare();
-  goFullscreen();
-  await prepared;
+  await prepare(true);
   training.pose.start();
   const [moving] = await Promise.all([training.pose.ready(matchMedia('(pointer: coarse)').matches && !motionAlive() ? 300 : 2000), training.load(gunView)]);
   if (e !== epoch) { training.pose.stop(); return; }
@@ -243,9 +242,7 @@ $('hud').addEventListener('pointermove', (e) => { if (!look || e.pointerId !== l
 for (const t of ['pointerup', 'pointercancel']) addEventListener(t, (e) => { if (look?.id === e.pointerId) look = null; });
 
 $('startPerson').onclick = () => guarded($('startPerson'), async (e) => {
-  const prepared = prepare();
-  goFullscreen();
-  await prepared;
+  await prepare(true);
   await vision.loadModel($('cpu').checked);
   if (e !== epoch) return;
   S.role = 'solo'; S.mode = 'ffa'; S.myId = 'p0'; S.players = [];

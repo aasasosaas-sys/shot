@@ -1,5 +1,6 @@
 // カメラと人物検出。
 import { DETECTION_MAX_AGE_MS } from './rules.js';
+import { standalone, isApple, browserName } from './browser.js';
 import { readSignature } from './identity.js';
 
 const INPUT = 384;
@@ -32,7 +33,7 @@ export class Vision {
       this.quality = quality;
     } catch (e) {
       throw new Error(e.name === 'NotAllowedError'
-        ? 'カメラが許可されていません。ブラウザのサイト設定でカメラを許可してから、もう一度押してください。'
+        ? `カメラが許可されていません。${standalone() && !isApple() ? `${browserName()}本体を開き、右上のメニューの「設定」→「サイトの設定」→「カメラ」で許可して` : 'ブラウザのサイト設定でカメラを許可して'}から、もう一度押してください。`
         : 'カメラを開けませんでした。ほかのアプリがカメラを使っていないか確認してください。');
     }
     const track = this.stream.getVideoTracks()[0], can = track.getCapabilities?.() ?? {}, advanced = {};

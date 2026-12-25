@@ -8,8 +8,8 @@ const LAGS = Array.from({ length: 26 }, (_, i) => i * 10), DEG = Math.PI / 180, 
 export const cleanSync = (d) => (d && Number.isFinite(d.lag) && Number.isFinite(d.focal) && d.lag >= 0 && d.lag <= 250 && d.focal > 0.9 && d.focal < 2 ? { lag: d.lag, focal: d.focal } : null);
 
 export class Sync {
-  lag = 70; focal = FOCAL; done = false; measured = false; #last = null; #chain = []; #sum = LAGS.map(() => ({ gg: 0, wg: 0 })); #ww = 0; #n = 0; #tries = 0;
-  constructor(saved) { const s = cleanSync(saved); if (s) Object.assign(this, s); }
+  lag = 70; focal = FOCAL; done = false; measured = false; trusted = false; #last = null; #chain = []; #sum = LAGS.map(() => ({ gg: 0, wg: 0 })); #ww = 0; #n = 0; #tries = 0;
+  constructor(saved) { const s = cleanSync(saved); if (s) Object.assign(this, s, { trusted: true }); }
   /** time: 映像のコマが届いた時刻。poseAt(時刻): その瞬間のセンサーの向き(なければnull)。測り終えたらtrue。 */
   push(img, w, h, time, poseAt) {
     if (this.done) return true;
@@ -36,7 +36,7 @@ export class Sync {
     if (score[k] < 0.9 || k === LAGS.length - 1 || score[k] - Math.min(...score) < 0.06) return;
     const [l, m, r] = [score[k - 1] ?? score[k], score[k], score[k + 1]], fine = k ? (l - r) / (2 * (l - 2 * m + r) || 1) : 0, s = this.#sum[k];
     this.lag = LAGS[k] + 10 * Math.max(-0.5, Math.min(0.5, fine));
-    this.focal = Math.max(1, Math.min(1.9, FOCAL * (s.wg / s.gg))); this.measured = true;
+    this.focal = Math.max(1, Math.min(1.9, FOCAL * (s.wg / s.gg))); this.measured = this.trusted = true;
     if (this.#n >= 90 && this.#ww > 3500 * DEG * DEG) this.done = true;
   }
 }

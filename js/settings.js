@@ -88,7 +88,7 @@ for (const [id, key, test] of [['sfxVolume', 'sfx', () => sfx.rifle()], ['voiceV
   el.oninput = () => { prefs[key] = Number(el.value); show(); };
   el.onchange = () => { savePrefs(); if (test) { unlockAudio(); test(); } };
 }
-for (const [id, key, test] of [['vibration', 'vibration', () => haptic('hurt')], ['shake', 'shake', () => shake([$('settings')], 8)]]) {
+for (const [id, key, test] of [['vibration', 'vibration', () => haptic('hurt')], ['shake', 'shake', () => shake([$('settings')], 8)], ['warp', 'warp', () => {}]]) {
   $(id).checked = prefs[key];
   $(id).onchange = () => { savePrefs({ [key]: $(id).checked }); test(); };
 }

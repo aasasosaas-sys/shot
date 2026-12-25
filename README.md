@@ -98,6 +98,7 @@
 | 役割 | 方法 | ファイル |
 |---|---|---|
 | 相手の体を見つける | MediaPipe(EfficientDet-Lite0)で端末内検出 | `js/vision.js` `js/detector.worker.js` |
+| 検出と映像の遅れを補う | 向きセンサーで振った分を、直前の動きで相手が進んだ分を補正 | `js/track.js` `js/pose.js` |
 | 当たり判定 | 照準が人物の枠に重なっているか。上部16%は頭 | `js/rules.js` |
 | 誰に当たったか | 位置の逆算と視線(拡張カルマンフィルタ)、服装 | `js/locate.js` `js/identity.js` |
 | 通信 | WebRTC。部屋を作った人が中継。相手探しのみPeerJSの公開サーバー | `js/net.js` |

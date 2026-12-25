@@ -20,6 +20,10 @@ export class Vision {
     this.latency = 100; // 撮影から検出結果が届くまでの平均(ms)
     this.busy = false;
     this.running = null;
+    this.grow = 1; // 映像を広げて表示している倍率
+    this.clock = () => performance.now(); // 画面に出ているコマの時刻
+    this.shown = 0;
+    this.source = () => null; // 表示中のコマを描いたキャンバス。あれば、videoの代わりに使う
   }
 
   async openCamera(quality = 'high') {
@@ -56,7 +60,7 @@ export class Vision {
         else {
           // canvasには判定に使った画像がまだ残っているので、同じ瞬間の服の色を読める
           if (this.ctx === this.ctxs.read) for (const b of data.boxes) b.sig = readSignature(this.ctx, b);
-          this.result = data; this.busy = false;
+          data.shown = this.shown; this.result = data; this.busy = false;
           this.latency += (performance.now() - data.time - this.latency) * 0.3;
         }
       };
@@ -78,20 +82,21 @@ export class Vision {
     const tick = async () => {
       if (this.running !== run) return;
       const { video } = this;
-      // 速い端末でも1秒に20回まで。それ以上は電池と熱の無駄になる
-      if (!this.busy && performance.now() - last > 48 && video.videoWidth && !document.hidden) {
+      // 速い端末では1秒に約28回、それ以外は20回まで。それ以上は電池と熱の無駄になる
+      if (!this.busy && performance.now() - last > (this.latency < 45 ? 34 : 48) && video.videoWidth && !document.hidden) {
         this.busy = true;
         const zoom = this.zoom;
         const time = last = performance.now();
-        const side = Math.min(video.videoWidth, video.videoHeight) / zoom;
+        const image = this.source() ?? video, iw = image.videoWidth ?? image.width, ih = image.videoHeight ?? image.height, side = Math.min(iw, ih) / zoom;
         try {
           this.ctx = this.readColors ? this.ctxs.read : this.ctxs.plain;
-          this.ctx.drawImage(video, (video.videoWidth - side) / 2, (video.videoHeight - side) / 2, side, side, 0, 0, INPUT, INPUT);
+          this.shown = this.clock();
+          this.ctx.drawImage(image, (iw - side) / 2, (ih - side) / 2, side, side, 0, 0, INPUT, INPUT);
           const bitmap = await createImageBitmap(this.ctx.canvas);
           this.worker.postMessage({ type: 'frame', bitmap, time, zoom }, [bitmap]);
         } catch { this.busy = false; }
       }
-      setTimeout(tick, 12);
+      setTimeout(tick, 6);
     };
     tick();
   }
@@ -108,7 +113,7 @@ export class Vision {
   /** 検出枠(切り出し座標)を画面座標に直す。 */
   toScreen(b, W, H) {
     const { videoWidth: vw, videoHeight: vh } = this.video;
-    const side = Math.min(vw, vh) * Math.max(W / vw, H / vh);
+    const side = Math.min(vw, vh) * Math.max(W / vw, H / vh) * this.grow;
     return { x: W / 2 + (b.x - 0.5) * side, y: H / 2 + (b.y - 0.5) * side, w: b.w * side, h: b.h * side };
   }
 }

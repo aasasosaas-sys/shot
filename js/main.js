@@ -7,6 +7,7 @@ import { sfx, unlockAudio } from './audio.js';
 import { Voice } from './voice.js';
 import { haptic, shake } from './haptics.js';
 import { prefs } from './prefs.js';
+import { Tracker } from './track.js';
 import { applyLayout, startEditing, stopEditing, isEditing } from './settings.js';
 import { needsPermit, motionAlive, askPermit, openPermit, closePermit } from './permit.js';
 import { STEP_METERS, watchSteps, watchYaw } from './steps.js';
@@ -208,7 +209,7 @@ let drillAt = 0, groanAt = 0;
 function tickDrill(now) {
   const dt = Math.min(0.1, Math.max(0, (now - drillAt) / 1000)), d = training.drill, { videoWidth: vw, videoHeight: vh } = $('cam'); drillAt = now;
   const W = innerWidth, H = innerHeight, side = vw ? Math.min(vw, vh) * Math.max(W / vw, H / vh) : Math.min(W, H);
-  const focal = training.pose.focal * side * vision.zoom, fov = (Math.atan(H / 2 / focal) * 360) / Math.PI, half = Math.atan(W / 2 / focal);
+  const focal = training.pose.focal * side * vision.zoom * training.backdrop.grow, fov = (Math.atan(H / 2 / focal) * 360) / Math.PI, half = Math.atan(W / 2 / focal);
   const events = training.frame(dt, { running: S.phase === 'fight', centering: S.phase === 'countdown', fov, aspect: W / H, video: $('cam') });
   for (const e of events) {
     if (e.type === 'pop') sfx.tick();
@@ -402,7 +403,7 @@ function backHome() {
   clearTimers();
   voice.stop(); renderVoice();
   net.close();
-  vision.stop(); if (!starting) vision.closeCamera();
+  vision.stop(); stopView(); if (!starting) vision.closeCamera();
   S.role = null; S.phase = 'menu';
   if (S.drill) { S.drill = null; training.end(); document.body.classList.remove('drill', 'range', 'hold'); $('leftThreat').hidden = $('rightThreat').hidden = true; $('life').hidden = false; look = null; }
   S.players = []; S.myReady = false; S.scanId = null; waiting.clear();
@@ -451,7 +452,7 @@ function abortMatch(text) {
   net.broadcast({ t: 'abort', text }); toLobby(text); syncRoom(); admitWaiting();
 }
 function toLobby(text) {
-  clearTimers(); document.body.classList.remove('scanning'); S.phase = 'lobby'; S.firing = false; S.opening = 0; setAim(false); vision.stop();
+  clearTimers(); document.body.classList.remove('scanning'); S.phase = 'lobby'; S.firing = false; S.opening = 0; setAim(false); vision.stop(); stopView();
   show('lobby'); renderLobby(); message(text);
 }
 
@@ -608,7 +609,7 @@ function showResult(m) {
   if (m.winner !== null) { (won ? sfx.win : sfx.lose)(); haptic(won ? 'win' : 'lose'); }
   if (m.matchOver) earn(REWARD.match + (won ? REWARD.win : 0));
   if (m.matchOver) later(() => {
-    S.phase = 'over'; vision.stop(); show('lobby');
+    S.phase = 'over'; vision.stop(); stopView(); show('lobby');
     $('lobbyTitle').textContent = won ? '勝ち!' : `${sideName(m.winner)}の勝ち`;
     renderLobby();
     if (S.role === 'host') admitWaiting();
@@ -621,7 +622,7 @@ function enterGame() {
   gunView.mount($('gun'));
   gunView.prepare([...S.slots, ...deck()].map((id) => [id, skinOf(id)]));
   vision.readColors = S.players.length > 2;
-  if (!S.drill) vision.start(); // 的やゾンビには人物検出を使わない
+  if (!S.drill) { startView(); vision.start(); } // 的やゾンビには人物検出を使わない
   startLoop();
 }
 function resetRound() {
@@ -636,7 +637,7 @@ function setAim(on) {
   S.aiming = on;
   const w = S.drill === 'range' ? { zoom: 2 } : WEAPONS[S.weapon]; // エイム練習は、どの銃でも同じ条件
   vision.zoom = on ? w.zoom : 1;
-  $('cam').style.transform = $('view').style.transform = on ? `scale(${w.zoom})` : ''; training.backdrop.zoom = vision.zoom;
+  $('cam').style.transform = on ? `scale(${w.zoom})` : ''; training.backdrop.zoom = vision.zoom;
   document.body.classList.toggle('scoped', on && !!w.scope);
   $('aim').classList.toggle('on', on);
 }
@@ -676,6 +677,7 @@ function shoot(now) {
   const target = S.drill ? null : acquire();
   if (target?.enemy) {
     const hit = { t: 'hit', to: target.id, weapon: S.weapon, zone: target.zone, size: target.size, boost: now < S.boostUntil };
+    if (S.role !== 'solo' || S.foeHp > 0) hitMark(target.zone); // 相手の返事を待たずに、当たった手応えを出す
     if (S.role === 'solo') practiceHit(hit); else toHost(hit);
   }
   if (S.ammo[S.weapon] === 0) {
@@ -723,9 +725,30 @@ function hearPose({ from, h, w, s }) {
   locator.observe(from, boxes, h, performance.now());
 }
 
+/* 対戦中の映像と、人の位置。検出が届くまでの間に振った分と、相手が動いた分を補う */
+const eye = training.pose, backdrop = training.backdrop, tracker = new Tracker();
+let tracked = null, trackedBySensor = false, viewAt = 0;
+function startView() {
+  eye.start(); tracker.reset(); tracked = null; vision.clock = () => eye.shown; vision.source = () => backdrop.image;
+  eye.onFrame = (video, now) => { if (backdrop.wanted && eye.leads) return backdrop.draw(video, now); backdrop.hide(); return video; };
+}
+function stopView() { if (S.drill) return; eye.stop(); eye.onFrame = null; backdrop.hide(); vision.grow = 1; }
+function tickView(now) {
+  const dt = Math.min(0.1, Math.max(0, (now - viewAt) / 1000)), video = $('cam'); viewAt = now;
+  if (video.videoWidth) eye.follow(video);
+  vision.grow = backdrop.grow; backdrop.steer(eye, video, dt); backdrop.place();
+}
+/** いま画面に出ている映像の上での、人の枠。 */
+function people() {
+  const r = vision.result;
+  if (eye.sensed !== trackedBySensor) { trackedBySensor = eye.sensed; tracker.reset(); tracked = null; }
+  if (r !== tracked && Number.isFinite(r.shown)) { tracked = r; tracker.see(r.boxes, eye.shotAt(r.shown), eye.focal * r.zoom, r.shown); }
+  return vision.fresh().length ? tracker.now(eye.view, eye.focal * vision.zoom, eye.shown) : [];
+}
+
 /** 照準の先にいる人と、それが誰か。2人のときは必ず相手、3人以上は位置と服装から決める。 */
 function acquire() {
-  const target = findTarget(vision.fresh(), WEAPONS[S.weapon].tolerance, vision.zoom);
+  const target = findTarget(people(), WEAPONS[S.weapon].tolerance, vision.zoom);
   if (!target) { S.aimedId = null; return null; }
   const rivals = others();
   S.aimedId = rivals.length === 1 ? rivals[0].id : target.box.who ?? null;
@@ -741,10 +764,12 @@ function practiceHit(m) {
   onFoeHp({ hp, zone: m.zone, dmg });
   if (hp === 0) { S.score.p0 = (S.score.p0 ?? 0) + 1; earn(REWARD.practiceKill); haptic('kill'); banner('撃破'); renderHud(); later(() => { S.foeHp = MAX_HP; banner(); }, 1200); }
 }
+function hitMark(zone) {
+  const head = zone === 'head', el = $('marker'); el.className = head ? 'head' : ''; void el.offsetWidth; el.classList.add('show');
+  (head ? sfx.head : sfx.hit)(); haptic(head ? 'head' : 'hit');
+}
 function onFoeHp(m) {
   S.foeHp = Math.min(MAX_HP, Math.max(0, Number(m.hp) || 0));
-  const el = $('marker'); el.className = m.zone === 'head' ? 'head' : ''; void el.offsetWidth; el.classList.add('show');
-  (m.zone === 'head' ? sfx.head : sfx.hit)(); haptic(m.zone === 'head' ? 'head' : 'hit');
   showDamage(m);
 }
 /** 与えたダメージを照準のそばに浮かべる。 */
@@ -902,15 +927,17 @@ function loop() {
 
   if (S.drill) {
     $('cross').classList.toggle('lock', S.phase === 'fight' && training.aimed(S.weapon));
-    gunView.render(S.aiming, S.firing && canAct() && S.ammo[S.weapon] > 0, S.drill && training.pose.fresh); training.pose.fresh = false;
+    const leading = training.pose.leads && training.backdrop.wanted; // 先回り中は、画面の更新ごとに向きが変わる
+    gunView.render(S.aiming, S.firing && canAct() && S.ammo[S.weapon] > 0, leading || training.pose.fresh); training.backdrop.place(); training.pose.fresh = false;
     return;
   }
+  tickView(now);
   recognize();
   const target = acquire();
   $('cross').classList.toggle('lock', !!target?.enemy);
-  const shown = target?.box ?? vision.fresh().reduce((a, b) => (!a || b.score > a.score ? b : a), null);
+  const shown = target?.box ?? people().reduce((a, b) => (!a || b.score > a.score ? b : a), null);
   drawBrackets(shown, !!target?.enemy, target?.label ?? '');
-  gunView.render(S.aiming, S.firing && canAct() && S.ammo[S.weapon] > 0, S.drill && training.pose.fresh); training.pose.fresh = false;
+  gunView.render(S.aiming, S.firing && canAct() && S.ammo[S.weapon] > 0);
 }
 
 /* ---------- 操作 ---------- */

@@ -1,0 +1,681 @@
+import { LOOT, CHEST_METERS, CHEST_FALLBACK_MS, CHEST_OPEN_MS, CHEST_MAX, EFFECT_MS, drawLoot, applyDamage, WEAPONS, MAX_HP, COUNTDOWN_MS, TRADE_WINDOW_MS, findTarget, damageFor, sideOf, sidesAlive, startBlocker, MAX_PLAYERS, TEAMS, makeCode, normalizeCode, cleanName } from './rules.js';
+import { Vision } from './vision.js';
+import { GunView } from './gun.js';
+import { Net } from './net.js';
+import { sfx, unlockAudio } from './audio.js';
+import { STEP_METERS, requestMotion, watchSteps, watchYaw } from './steps.js';
+import { compare, zoneWeights, lookalikes, averageSignature, cleanSignature } from './identity.js';
+import { Locator, sight, wrap } from './locate.js';
+import qrcode from '../vendor/qrcode.js';
+
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const store = { get: (k) => { try { return localStorage.getItem(`arsabage.${k}`); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(`arsabage.${k}`, v); } catch { /* プライベートモード */ } } };
+
+const vision = new Vision($('cam'));
+const net = new Net();
+let gunView = null;
+let wakeLock = null;
+let timers = [];
+let epoch = 0; // 部屋を出たあとに古い非同期処理が続きを実行しないための番号
+
+const S = {
+  role: null, phase: 'menu', code: null, // phase: menu | lobby | scan | lineup | countdown | fight | result | over
+  myId: 'p0', myReady: false, myName: '',
+  players: [], mode: 'ffa', score: {}, target: 3, round: 0, // 部屋主が正しい値を持ち、全員に配る
+  hp: MAX_HP, foeHp: MAX_HP, aimedId: null, scanId: null,
+  weapon: 'rifle', ammo: {}, firing: false, aiming: false, nextShot: 0, reloading: 0,
+  armor: 0, chests: 0, progress: 0, opening: 0, boostUntil: 0, rapidUntil: 0, // progress: 次の宝箱までの割合(0〜1)
+};
+const player = (id) => S.players.find((p) => p.id === id);
+const me = () => player(S.myId);
+const inMatch = () => ['lineup', 'countdown', 'fight', 'result'].includes(S.phase);
+const newPlayer = (id, name, ready = false) => {
+  const count = (team) => S.players.filter((p) => p.team === team).length;
+  return { id, name, ready, team: count('red') > count('blue') ? 'blue' : 'red', sigs: [], sensor: false, alive: true };
+};
+/** 部屋主あてに送る。自分が部屋主ならその場で処理する。 */
+const toHost = (m) => (S.role === 'host' ? hostReceive(S.myId, m) : net.send('p0', m));
+const later = (fn, ms) => { const e = epoch; timers.push(setTimeout(() => { if (e === epoch) fn(); }, ms)); };
+const clearTimers = () => { timers.forEach(clearTimeout); timers = []; };
+
+/* ---------- メニュー ---------- */
+for (const [id, w] of Object.entries(WEAPONS)) {
+  const l = document.createElement('label');
+  l.innerHTML = `<input type="radio" name="weapon" value="${id}"><span>${w.name}</span>`;
+  $('weapons').append(l);
+}
+$('name').value = store.get('name') ?? '';
+$('cpu').checked = store.get('cpu') === '1';
+$('cpu').onchange = () => { store.set('cpu', $('cpu').checked ? '1' : '0'); if (vision.ready) location.reload(); };
+const savedWeapon = store.get('weapon');
+document.querySelector(`[name=weapon][value=${Object.hasOwn(WEAPONS, savedWeapon ?? '') ? savedWeapon : 'rifle'}]`).checked = true;
+const invited = normalizeCode(new URLSearchParams(location.hash.slice(1)).get('room'));
+if (invited) $('code').value = invited;
+
+const message = (t = '') => { $('message').textContent = t; };
+function show(id) {
+  $('menu').hidden = id === null;
+  $('home').hidden = id !== 'home';
+  $('lobby').hidden = id !== 'lobby';
+  const live = id === null;
+  $('hud').hidden = !live; $('scan').hidden = $('lineup').hidden = true; $('brackets').hidden = true;
+  document.body.classList.toggle('live', live);
+  document.documentElement.classList.toggle('playing', live);
+}
+
+/** カメラ・音・全画面の準備。必ずボタン操作の中から呼ぶ。 */
+async function prepare() {
+  unlockAudio();
+  const motion = requestMotion();
+  message();
+  S.myName = cleanName($('name').value);
+  store.set('name', $('name').value.trim());
+  S.weapon = document.querySelector('[name=weapon]:checked').value;
+  store.set('weapon', S.weapon);
+  await motion;
+  await vision.openCamera();
+}
+function goFullscreen() {
+  document.documentElement.requestFullscreen?.({ navigationUI: 'hide' })
+    .then(() => screen.orientation?.lock?.('landscape')).catch(() => {});
+}
+async function keepAwake() { try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* 非対応 */ } }
+
+async function guarded(button, fn) {
+  const label = button.textContent;
+  button.disabled = true; button.textContent = '準備中…';
+  const e = ++epoch;
+  try { await fn(e); } catch (err) { if (e === epoch) { backHome(); message(err.message); } }
+  button.disabled = false; button.textContent = label;
+}
+function loadModel() {
+  const e = epoch;
+  vision.loadModel($('cpu').checked).then(() => {
+    if (e !== epoch) return;
+    S.myReady = true;
+    toHost({ t: 'hello', name: S.myName, ready: true, sensor: yaw.alive });
+  }).catch((err) => { if (e === epoch) { backHome(); message(err.message); } });
+}
+
+$('create').onclick = () => guarded($('create'), async (e) => {
+  await prepare();
+  S.role = 'host'; S.code = makeCode(); S.myId = 'p0'; S.players = []; S.players.push(newPlayer('p0', S.myName));
+  await net.host(S.code, (n) => (inMatch() ? 'いまは対戦中です。終わってからもう一度参加してください。' : n + 1 >= MAX_PLAYERS ? `この部屋は満員です(最大${MAX_PLAYERS}人)。` : null));
+  if (e !== epoch) return;
+  enterLobby();
+});
+$('joinForm').onsubmit = (ev) => {
+  ev.preventDefault();
+  const code = normalizeCode($('code').value);
+  if (!code) { message('部屋コードは6文字です。相手の画面のコードを確認してください。'); return; }
+  $('code').blur();
+  guarded($('joinForm').querySelector('button'), async (e) => {
+    await prepare();
+    S.role = 'guest'; S.code = code; S.players = [];
+    await net.join(code);
+    if (e !== epoch) return;
+    enterLobby();
+  });
+};
+$('practice').onclick = () => guarded($('practice'), async (e) => {
+  const prepared = prepare();
+  goFullscreen();
+  await prepared;
+  await vision.loadModel($('cpu').checked);
+  if (e !== epoch) return;
+  S.role = 'solo'; S.mode = 'ffa'; S.myId = 'p0'; S.players = [];
+  S.players.push(newPlayer('p0', S.myName, true)); S.players.push(newPlayer('bot', '練習相手', true)); S.score = {}; resetChests();
+  enterGame(); S.phase = 'fight'; resetRound();
+  banner('練習', '映った人が的になります');
+  later(() => banner(), 2500);
+});
+
+/* ---------- 部屋 ---------- */
+function enterLobby() {
+  S.phase = 'lobby';
+  show('lobby');
+  renderInvite();
+  loadModel();
+  renderLobby();
+  keepAwake();
+}
+const inviteUrl = () => `${location.origin}${location.pathname}${location.search}#room=${S.code}`;
+function renderInvite() {
+  $('invite').hidden = S.role !== 'host';
+  $('roomCode').textContent = S.code;
+  const qr = qrcode(0, 'M'); qr.addData(inviteUrl()); qr.make();
+  $('qr').innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+}
+function renderLobby() {
+  if (S.phase !== 'lobby' && S.phase !== 'over') return;
+  const host = S.role === 'host', many = S.players.length > 2, blocker = startBlocker(S.players, S.mode);
+  $('invite').hidden = !host || S.phase === 'over' || S.players.length >= MAX_PLAYERS;
+  $('scanNote').hidden = !many;
+  $('mode').hidden = $('target').hidden = !host;
+  if (S.phase === 'lobby') $('lobbyTitle').textContent = S.players.length < 2 ? '参加を待っています' : `${S.players.length}人が参加中`;
+  $('players').replaceChildren(...S.players.map((p) => playerRow(p, host, many)));
+  $('start').disabled = !host || !!blocker;
+  $('start').textContent = blocker ?? (host ? (S.phase === 'over' ? 'もう一度対戦する' : '対戦開始') : '部屋を作った人の開始を待っています');
+}
+function playerRow(p, host, many) {
+  const li = document.createElement('li'), add = (tag, text, cls = '') => { const x = document.createElement(tag); x.textContent = text; x.className = cls; li.append(x); return x; };
+  add('b', p.name + (p.id === S.myId ? '(自分)' : ''));
+  if (S.phase === 'over') add('span', `${S.score[sideOf(p, S.mode)] ?? 0}本`);
+  else if (!p.ready) add('span', '読み込み中…');
+  else if (!many) add('span', '準備OK');
+  if (many && p.id !== S.myId) {
+    const b = add('button', p.sigs.length ? '登録済み(追加)' : '服を登録');
+    b.disabled = !S.myReady; b.onclick = () => startScan(p.id);
+  } else if (many && p.ready) add('span', p.sigs.length ? '登録済み' : '服は未登録');
+  if (S.mode === 'team') {
+    const b = add('button', TEAMS[p.team].slice(0, 1), `team ${p.team}`);
+    b.setAttribute('aria-label', `${p.name}は${TEAMS[p.team]}${host ? '。押すと変更' : ''}`);
+    b.disabled = !host; b.onclick = () => { p.team = p.team === 'red' ? 'blue' : 'red'; syncRoom(); };
+  }
+  return li;
+}
+$('share').onclick = async () => {
+  const url = inviteUrl();
+  try {
+    if (navigator.share) await navigator.share({ title: 'ARサバゲー', text: `部屋コード ${S.code}`, url });
+    else { await navigator.clipboard.writeText(url); message('招待リンクをコピーしました。'); }
+  } catch (e) { if (e.name !== 'AbortError') message(`このリンクを送ってください: ${url}`); }
+};
+$('leave').onclick = () => backHome();
+for (const r of document.querySelectorAll('[name=mode]')) r.onchange = () => { S.mode = r.value; syncRoom(); };
+$('start').onclick = () => { goFullscreen(); startMatch(); };
+
+/* ---------- 服の登録 ---------- */
+let scanSamples = null;
+function startScan(id) {
+  S.phase = 'scan'; S.scanId = id; scanSamples = null; message();
+  setAim(false);
+  $('menu').hidden = true; $('scan').hidden = false;
+  document.body.classList.add('live'); document.body.classList.add('scanning');
+  $('scanName').textContent = `${player(id).name}さんの服を登録`;
+  $('scanGo').textContent = 'この服で登録';
+  vision.readColors = true; vision.start();
+  startLoop();
+}
+function endScan(text = '') {
+  document.body.classList.remove('scanning');
+  vision.stop(); S.phase = 'lobby'; S.scanId = null;
+  show('lobby'); renderLobby(); message(text);
+}
+$('scanCancel').onclick = () => endScan();
+$('scanGo').onclick = () => { scanSamples = []; $('scanGo').textContent = '登録中…'; $('scanGo').disabled = true; };
+let scannedAt = 0;
+function tickScan() {
+  const p = player(S.scanId);
+  if (!p) { endScan('その人は部屋を出ました。'); return; }
+  const target = findTarget(vision.fresh(), 0, 1);
+  drawBrackets(target?.box, !!target, target ? p.name : '');
+  $('scanHint').textContent = target ? '背中側も後から追加すると、より正確になります' : '画面の中央に、1人だけ全身を映してください';
+  if (!scanSamples) { $('scanGo').disabled = !target?.box.sig; return; }
+  if (!target?.box.sig || vision.result.time === scannedAt) return;
+  scannedAt = vision.result.time; scanSamples.push(target.box.sig);
+  if (scanSamples.length < 4) return;
+  const sig = averageSignature(scanSamples);
+  const twin = lookalikes(S.players.map((q) => (q.id === p.id ? { ...q, sigs: [...q.sigs, sig] } : q)).filter((q) => q.sigs.length)).find((pair) => pair.some((q) => q.id === p.id))?.find((q) => q.id !== p.id);
+  toHost({ t: 'sig', id: p.id, sig });
+  sfx.loot();
+  endScan(twin ? `${p.name}さんと${twin.name}さんの見た目がよく似ています。このままでも位置から見分けますが、どちらかが帽子やタオルなどの目印をつけて登録し直すと、さらに正確です。` : '');
+}
+
+function backHome() {
+  epoch++;
+  clearTimers();
+  net.close();
+  vision.stop();
+  S.role = null; S.phase = 'menu';
+  S.players = []; S.myReady = false; S.scanId = null;
+  document.body.classList.remove('scanning');
+  setAim(false); S.firing = false;
+  wakeLock?.release?.(); wakeLock = null;
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  message();
+  show('home');
+}
+
+/* ---------- 通信 ---------- */
+// 部屋主: 参加者の一覧を持ち、変わるたびに全員へ配る
+function syncRoom() {
+  for (const p of S.players) if (p.id !== S.myId) net.send(p.id, { t: 'room', you: p.id, players: S.players, mode: S.mode });
+  renderLobby();
+}
+function applyRoom(m) {
+  if (!Array.isArray(m.players)) return;
+  S.mode = m.mode === 'team' ? 'team' : 'ffa';
+  S.players = m.players.slice(0, MAX_PLAYERS).map((p) => ({
+    id: String(p.id), name: cleanName(p.name), ready: p.ready === true, sensor: p.sensor === true, team: p.team === 'blue' ? 'blue' : 'red', alive: p.alive !== false,
+    sigs: (Array.isArray(p.sigs) ? p.sigs : []).slice(0, 4).map(cleanSignature).filter(Boolean),
+  }));
+}
+
+net.addEventListener('joined', () => { if (S.role === 'guest') toHost({ t: 'hello', name: S.myName, ready: S.myReady, sensor: yaw.alive }); });
+net.addEventListener('left', ({ detail: { id } }) => {
+  if (S.role === 'guest') { backHome(); message('部屋との接続が切れました。もう一度「参加する」を押すと入り直せます。'); return; }
+  if (S.role !== 'host') return;
+  const gone = player(id);
+  if (!gone) return;
+  const text = `${gone.name}さんとの接続が切れました。同じコードで入り直せます。`;
+  S.players = S.players.filter((p) => p.id !== id);
+  if (inMatch() && S.players.length >= 2) {
+    net.broadcast({ t: 'gone', id }); addFeed(`${gone.name} 切断`);
+    if (S.mode === 'team' && new Set(S.players.map((p) => p.team)).size < 2) { abortMatch(text); return; }
+    renderHud(); checkAligned(); checkRoundEnd(); return;
+  }
+  if (inMatch()) { abortMatch(text); return; }
+  syncRoom(); if (S.phase !== 'scan') message(text);
+});
+/** 人数が足りなくなったので、残った全員を部屋に戻す。 */
+function abortMatch(text) {
+  net.broadcast({ t: 'abort', text }); toLobby(text); syncRoom();
+}
+function toLobby(text) {
+  clearTimers(); S.phase = 'lobby'; S.firing = false; S.opening = 0; setAim(false); vision.stop();
+  show('lobby'); renderLobby(); message(text);
+}
+
+/** 部屋主が受け取るもの。fromは接続から決まるので、なりすましはできない。 */
+function hostReceive(from, m) {
+  switch (m.t) {
+    case 'hello': {
+      let p = player(from);
+      if (!p) { if (inMatch()) return; p = newPlayer(from, ''); S.players.push(p); message(); }
+      p.name = cleanName(m.name); p.ready = m.ready === true; p.sensor = m.sensor === true;
+      syncRoom(); break;
+    }
+    case 'sig': {
+      const p = player(m.id), sig = cleanSignature(m.sig);
+      if (!p || !sig || inMatch()) return;
+      p.sigs = [...p.sigs, sig].slice(-4);
+      syncRoom(); break;
+    }
+    case 'hit': {
+      const a = player(from), b = player(m.to);
+      if (S.phase !== 'fight' || !a || !b || a === b || !b.alive || sideOf(a, S.mode) === sideOf(b, S.mode)) return;
+      deliver(b.id, { t: 'hit', from, weapon: m.weapon, zone: m.zone, size: m.size, boost: m.boost }); break;
+    }
+    case 'hp': if (player(m.to)) deliver(m.to, { t: 'hp', from, hp: m.hp, zone: m.zone }); break;
+    case 'down': recordDown(from, m.by); break;
+    case 'aligned': aligned.add(from); checkAligned(); break;
+    case 'pose': {
+      const pose = { ...m, from };
+      for (const p of S.players) if (p.id !== from && p.id !== S.myId) net.send(p.id, pose);
+      if (from !== S.myId) hearPose(pose);
+      break;
+    }
+  }
+}
+const deliver = (id, m) => (id === S.myId ? playerReceive(m) : net.send(id, m));
+const announce = (m) => { net.broadcast(m); playerReceive(m); };
+
+/** 参加者全員(部屋主自身も含む)が受け取るもの。 */
+function playerReceive(m) {
+  switch (m.t) {
+    case 'refused': backHome(); message(String(m.reason ?? '').slice(0, 60)); break;
+    case 'room': S.myId = String(m.you); applyRoom(m); renderLobby(); break;
+    case 'round': beginRound(m); break;
+    case 'alignedCount': $('alignedCount').textContent = `${Number(m.n) || 0} / ${S.players.length}人`; break;
+    case 'go': startCountdown(); break;
+    case 'pose': hearPose(m); break;
+    case 'hit': takeHit(m); break;
+    case 'hp': if (S.phase === 'fight') onFoeHp(m); break;
+    case 'kill': onKill(m); break;
+    case 'gone': S.players = S.players.filter((p) => p.id !== m.id); renderHud(); break;
+    case 'result': showResult(m); break;
+    case 'abort': toLobby(String(m.text ?? '').slice(0, 80)); break;
+  }
+}
+net.addEventListener('message', ({ detail: { id, m } }) => (S.role === 'host' ? hostReceive(id, m) : S.role === 'guest' && playerReceive(m)));
+
+/* ---------- 進行(審判は部屋を作った人) ---------- */
+let roundEnding = false;
+function startMatch() {
+  if (S.role !== 'host' || startBlocker(S.players, S.mode)) return;
+  S.target = Number(document.querySelector('[name=target]:checked').value);
+  S.score = {}; S.round = 0;
+  startRound();
+}
+function startRound() {
+  S.round++; roundEnding = false;
+  for (const p of S.players) p.alive = true;
+  aligned.clear();
+  announce({ t: 'round', round: S.round, score: S.score, target: S.target, players: S.players, mode: S.mode });
+}
+const safeScore = (s) => Object.fromEntries(Object.entries(s ?? {}).map(([k, v]) => [k, Number(v) || 0]));
+function beginRound(m) {
+  if (S.role === 'guest') applyRoom(m);
+  clearTimers(); document.body.classList.remove('scanning');
+  S.score = safeScore(m.score); S.target = Number(m.target) || 3; S.round = Number(m.round) || 1;
+  if (S.round === 1) { resetChests(); clearFeed(); }
+  locator.reset(S.players.map((p) => p.id)); colorOnly.reset(S.players.map((p) => p.id)); meters = 0;
+  weights = zoneWeights(S.players);
+  // 3人以上で、全員に向きセンサーがあれば、整列して位置の基準を作る
+  locating = S.players.length > 2 && S.players.every((p) => p.sensor);
+  S.phase = 'lineup';
+  enterGame(); resetRound(); banner();
+  if (!locating) { startCountdown(); return; }
+  $('lineup').hidden = false; $('aligned').disabled = false; $('aligned').textContent = '向きを合わせた'; $('alignedCount').textContent = '';
+}
+const aligned = new Set();
+$('aligned').onclick = () => {
+  yawZero = yaw.at(performance.now()); locator.reset(S.players.map((p) => p.id));
+  $('aligned').disabled = true; $('aligned').textContent = '全員を待っています';
+  toHost({ t: 'aligned' });
+};
+function checkAligned() {
+  if (S.role !== 'host' || S.phase !== 'lineup' || !locating) return;
+  const n = S.players.filter((p) => aligned.has(p.id)).length;
+  announce({ t: 'alignedCount', n });
+  if (n === S.players.length) announce({ t: 'go' });
+}
+function startCountdown() {
+  if (S.phase !== 'lineup') return;
+  $('lineup').hidden = true; S.phase = 'countdown';
+  const ms = S.players.length > 2 ? COUNTDOWN_MS * 2 : COUNTDOWN_MS, n = ms / 1000, team = S.mode === 'team' ? `あなたは${TEAMS[me().team]}` : `${S.target}本先取`;
+  for (let i = 0; i < n; i++) later(() => { banner(String(n - i), `ラウンド${S.round} ・ ${team} ・ 相手から離れて`); sfx.tick(); }, i * 1000);
+  later(() => { S.phase = 'fight'; banner('GO'); sfx.go(); later(() => { if (S.hp > 0) banner(); }, 700); }, ms);
+}
+function recordDown(id, by) {
+  const p = player(id);
+  if (S.phase !== 'fight' || !p?.alive) return;
+  announce({ t: 'kill', id, by: player(by) ? by : null });
+  checkRoundEnd();
+}
+function onKill({ id, by }) {
+  const p = player(id);
+  if (!p) return;
+  p.alive = false;
+  addFeed(`${player(by)?.name ?? '?'} ▶ ${p.name}`);
+  if (by === S.myId) sfx.head();
+  if (id === S.myId && S.players.length > 2) banner('倒された', '勝負がつくまで観戦');
+  renderHud();
+}
+function checkRoundEnd() {
+  if (S.role !== 'host' || S.phase !== 'fight' || roundEnding || sidesAlive(S.players, S.mode).length > 1) return;
+  roundEnding = true;
+  later(() => { // 少し待って、同時に倒れたら相打ちにする
+    const [winner = null] = sidesAlive(S.players, S.mode);
+    if (winner) S.score[winner] = (S.score[winner] ?? 0) + 1;
+    const matchOver = winner !== null && S.score[winner] >= S.target;
+    announce({ t: 'result', winner, matchOver, score: S.score });
+    if (!matchOver) later(startRound, 3500);
+  }, TRADE_WINDOW_MS);
+}
+const sideName = (side) => (S.mode === 'team' ? TEAMS[side] : player(side)?.name) ?? '?';
+function showResult(m) {
+  S.score = safeScore(m.score);
+  S.phase = 'result'; S.firing = false; S.opening = 0; gunView.closeChest(); setAim(false); renderHud();
+  const won = m.winner === sideOf(me(), S.mode);
+  const sides = [...new Set(S.players.map((p) => sideOf(p, S.mode)))].sort((a, b) => (S.score[b] ?? 0) - (S.score[a] ?? 0));
+  const table = sides.slice(0, 4).map((x) => `${sideName(x)} ${S.score[x] ?? 0}`).join(' ・ ');
+  if (m.winner === null) banner('相打ち', table);
+  else banner(m.matchOver ? (won ? '勝利' : '敗北') : won ? '1本取った' : `${sideName(m.winner)}が1本`, table);
+  if (m.winner !== null) (won ? sfx.win : sfx.lose)();
+  if (m.matchOver) later(() => {
+    S.phase = 'over'; vision.stop(); show('lobby');
+    $('lobbyTitle').textContent = won ? '勝ち!' : `${sideName(m.winner)}の勝ち`;
+    renderLobby();
+  }, 4000);
+}
+
+/* ---------- 撃ち合い ---------- */
+function enterGame() {
+  show(null);
+  gunView ??= new GunView($('gun'));
+  gunView.resize();
+  vision.readColors = S.players.length > 2;
+  vision.start();
+  startLoop();
+}
+function resetRound() {
+  S.armor = S.opening = S.boostUntil = S.rapidUntil = 0; gunView.closeChest();
+  S.hp = S.foeHp = MAX_HP; S.firing = false; S.reloading = 0; S.nextShot = 0;
+  for (const id in WEAPONS) S.ammo[id] = WEAPONS[id].mag;
+  setAim(false); gunView.setWeapon(S.weapon); renderHud();
+}
+function setAim(on) {
+  S.aiming = on;
+  const w = WEAPONS[S.weapon];
+  vision.zoom = on ? w.zoom : 1;
+  $('cam').style.transform = on ? `scale(${w.zoom})` : '';
+  document.body.classList.toggle('scoped', on && S.weapon === 'sniper');
+  $('aim').classList.toggle('on', on);
+}
+const pace = () => (performance.now() < S.rapidUntil ? 0.65 : 1);
+const canAct = () => S.phase === 'fight' && S.hp > 0;
+function reload() {
+  const w = WEAPONS[S.weapon];
+  if (S.reloading || S.opening || S.ammo[S.weapon] === w.mag || !['fight', 'countdown'].includes(S.phase)) return;
+  const ms = w.reload * pace();
+  S.reloading = performance.now() + ms;
+  setAim(false); sfx.reload(ms); gunView.reload(ms); renderHud();
+}
+function swapWeapon() {
+  if (S.opening || !['fight', 'countdown'].includes(S.phase)) return;
+  const ids = Object.keys(WEAPONS);
+  S.weapon = ids[(ids.indexOf(S.weapon) + 1) % ids.length];
+  S.reloading = 0; S.firing = false; S.nextShot = performance.now() + 500;
+  setAim(false); gunView.setWeapon(S.weapon); renderHud();
+}
+function shoot(now) {
+  const w = WEAPONS[S.weapon];
+  if (!w.auto) S.firing = false;
+  if (S.ammo[S.weapon] === 0) { S.firing = false; sfx.empty(); reload(); return; }
+  S.nextShot = now + w.interval * pace();
+  S.ammo[S.weapon]--;
+  sfx[S.weapon](); gunView.fire(); navigator.vibrate?.(w.auto ? 15 : 45);
+  $('cross').animate([{ transform: 'scale(1.7)' }, { transform: 'none' }], 130);
+  const target = acquire();
+  if (target?.enemy) {
+    const hit = { t: 'hit', to: target.id, weapon: S.weapon, zone: target.zone, size: target.size, boost: now < S.boostUntil };
+    if (S.role === 'solo') practiceHit(hit); else toHost(hit);
+  }
+  if (S.ammo[S.weapon] === 0) later(reload, 250);
+  renderHud();
+}
+/* 誰が誰か: 自分の検出結果と、ほかの端末から届く向き・見えている人を合わせて推定する */
+const locator = new Locator();
+const yaw = watchYaw();
+let yawZero = 0, weights = [], locating = false, seenAt = 0, meters = 0, posedAt = 0;
+const others = () => S.players.filter((p) => p.id !== S.myId);
+
+function recognize() {
+  const r = vision.result;
+  if (S.players.length < 3 || r.time === seenAt) return;
+  seenAt = r.time;
+  const all = others(), dressed = all.every((p) => p.sigs.length);
+  const seen = [];
+  for (const box of r.boxes) {
+    const color = dressed && box.sig ? compare(box.sig, all, weights) : undefined;
+    if (color === null) continue; // 参加者の誰にも似ていない
+    const s = sight(box, r.zoom);
+    seen.push({ box, color, dist: s.dist, offset: s.offset });
+  }
+  const heading = locating ? wrap((yaw.at(r.time) ?? 0) - yawZero) : null;
+  for (const s of seen) s.bearing = (heading ?? 0) + s.offset;
+  (locating ? locator : colorOnly).observe(S.myId, seen, heading, r.time);
+  for (const s of seen) if (locating || s.color) s.box.who = s.who;
+  if (!locating || r.time - posedAt < 180) return;
+  posedAt = r.time;
+  toHost({ t: 'pose', h: heading, w: meters, s: seen.slice(0, 5).map((s) => [s.bearing, s.dist, s.color ?? null]) });
+  meters = 0;
+}
+// センサーがない部屋では服装だけで見分ける
+const colorOnly = new Locator({ geometry: false, mutual: false });
+
+function hearPose({ from, h, w, s }) {
+  if (!locating || !Number.isFinite(h) || !Array.isArray(s) || !player(from)) return;
+  locator.walked(from, Math.min(Number(w) || 0, 5));
+  const ids = S.players.map((p) => p.id);
+  const boxes = s.slice(0, 5).filter((b) => Array.isArray(b) && Number.isFinite(b[0]) && b[1] > 0 && b[1] < 100)
+    .map(([bearing, dist, c]) => ({ bearing, dist, color: c && ids.every((id) => id === from || Number.isFinite(c[id])) ? c : undefined }));
+  locator.observe(from, boxes, h, performance.now());
+}
+
+/** 照準の先にいる人と、それが誰か。2人のときは必ず相手、3人以上は位置と服装から決める。 */
+function acquire() {
+  const target = findTarget(vision.fresh(), WEAPONS[S.weapon].tolerance, vision.zoom);
+  if (!target) { S.aimedId = null; return null; }
+  const rivals = others();
+  S.aimedId = rivals.length === 1 ? rivals[0].id : target.box.who ?? null;
+  const p = player(S.aimedId);
+  target.id = p?.id;
+  target.enemy = !!p?.alive && sideOf(p, S.mode) !== sideOf(me(), S.mode);
+  target.label = !p ? '判別中' : !p.alive ? `${p.name} 退場` : !target.enemy ? `${p.name} 味方` : target.zone === 'head' ? `${p.name} HEAD` : p.name;
+  return target;
+}
+function practiceHit(m) {
+  if (S.foeHp <= 0) return;
+  const hp = Math.max(0, S.foeHp - damageFor(m.weapon, m.zone, m.size, m.boost));
+  onFoeHp({ hp, zone: m.zone });
+  if (hp === 0) { S.score.p0 = (S.score.p0 ?? 0) + 1; banner('撃破'); renderHud(); later(() => { S.foeHp = MAX_HP; banner(); }, 1200); }
+}
+function onFoeHp(m) {
+  S.foeHp = Math.min(MAX_HP, Math.max(0, Number(m.hp) || 0));
+  const el = $('marker'); el.className = m.zone === 'head' ? 'head' : ''; void el.offsetWidth; el.classList.add('show');
+  (m.zone === 'head' ? sfx.head : sfx.hit)();
+}
+function takeHit(m) {
+  if (!canAct()) return;
+  const dmg = damageFor(m.weapon, m.zone, m.size, m.boost === true);
+  if (!dmg) return;
+  ({ hp: S.hp, armor: S.armor } = applyDamage(S.hp, S.armor, dmg));
+  toHost({ t: 'hp', to: m.from, hp: S.hp, zone: m.zone === 'head' ? 'head' : 'body' });
+  sfx.hurt(); navigator.vibrate?.(S.hp ? 90 : [200, 80, 300]);
+  const el = $('hurt'); el.className = ''; void el.offsetWidth; el.className = 'show';
+  renderHud();
+  if (S.hp === 0) {
+    if (S.opening) { S.opening = 0; S.chests++; gunView.closeChest(); banner(); renderChest(); } // 開ける途中で倒れたら宝箱は戻る
+    S.firing = false; setAim(false);
+    toHost({ t: 'down', by: m.from });
+  }
+}
+
+/* ---------- 宝箱 ---------- */
+const moving = () => ['countdown', 'fight'].includes(S.phase);
+const motion = watchSteps(() => { if (!moving()) return; locator.walked(S.myId, STEP_METERS); meters += STEP_METERS; addProgress(STEP_METERS / CHEST_METERS); });
+let chestTick = 0, sensorShown = false;
+
+function resetChests() { S.chests = 0; S.progress = 0; chestTick = performance.now(); renderChest(); }
+function addProgress(p) {
+  if (S.chests >= CHEST_MAX) return;
+  S.progress += p;
+  if (S.progress >= 1 - 1e-9) {
+    S.progress = S.chests + 1 >= CHEST_MAX ? 0 : Math.max(0, S.progress - 1);
+    S.chests++; sfx.chest(); navigator.vibrate?.([30, 50, 30]);
+  }
+  renderChest();
+}
+function openChest() {
+  if (!canAct() || !S.chests || S.opening) return;
+  S.chests--; S.opening = performance.now() + CHEST_OPEN_MS;
+  S.firing = false; S.reloading = 0; setAim(false);
+  sfx.open(); gunView.openChest(CHEST_OPEN_MS); renderChest(); renderHud();
+}
+function applyLoot(id) {
+  const until = performance.now() + EFFECT_MS, all = id === 'legend';
+  if (all) S.hp = MAX_HP; else if (id === 'medkit') S.hp = Math.min(MAX_HP, S.hp + 40);
+  if (all || id === 'armor') S.armor = 50;
+  if (all || id === 'boost') S.boostUntil = until;
+  if (id === 'rapid') S.rapidUntil = until;
+  sfx.loot(); banner(LOOT[id].name, LOOT[id].note);
+  later(() => { if (S.phase === 'fight' && $('banner').children[0].textContent === LOOT[id].name) banner(); }, 1800);
+  renderHud();
+}
+function tickChest(now) {
+  const dt = now - chestTick; chestTick = now;
+  if (!motion.alive && moving()) addProgress(Math.min(dt, 1000) / CHEST_FALLBACK_MS);
+  if (motion.alive !== sensorShown) { sensorShown = motion.alive; renderChest(); }
+  if (S.opening && now >= S.opening) { S.opening = 0; if (canAct()) applyLoot(drawLoot(Math.random(), S)); }
+  const left = (t) => Math.ceil((t - now) / 1000);
+  const text = [now < S.boostUntil && `強化弾 ${left(S.boostUntil)}秒`, now < S.rapidUntil && `速射 ${left(S.rapidUntil)}秒`].filter(Boolean).join('  ');
+  if ($('effects').textContent !== text) $('effects').textContent = text;
+}
+function renderChest() {
+  const el = $('chest'), rest = 1 - S.progress;
+  el.classList.toggle('has', S.chests > 0);
+  el.children[0].textContent = S.chests ? `宝箱を開ける ×${S.chests}` : '宝箱';
+  el.children[1].textContent = S.chests >= CHEST_MAX ? 'これ以上持てない' : motion.alive ? `次まで約${Math.ceil(rest * CHEST_METERS)}m歩く` : `次まで${Math.ceil(rest * CHEST_FALLBACK_MS / 1000)}秒`;
+  el.children[2].style.width = `${S.progress * 100}%`;
+}
+
+/* ---------- 表示 ---------- */
+function banner(big = '', small = '') { $('banner').children[0].textContent = big; $('banner').children[1].textContent = small; }
+function renderHud() {
+  const w = WEAPONS[S.weapon];
+  $('life').querySelector('i').style.height = `${S.hp}%`;
+  $('life').lastElementChild.textContent = S.hp;
+  $('life').classList.toggle('low', S.hp <= 35);
+  $('armor').hidden = S.armor === 0;
+  $('armor').firstElementChild.style.height = `${S.armor * 2}%`;
+  $('ammo').firstElementChild.textContent = S.reloading ? '…' : S.ammo[S.weapon];
+  $('ammo').lastElementChild.textContent = w.mag;
+  $('ammo').classList.toggle('empty', !S.reloading && S.ammo[S.weapon] <= w.mag * 0.2);
+  const mySide = sideOf(me(), S.mode), foes = S.players.filter((p) => sideOf(p, S.mode) !== mySide);
+  $('myScore').textContent = S.score[mySide] ?? 0;
+  if (S.mode === 'team') {
+    const foeSide = mySide === 'red' ? 'blue' : 'red', up = (side) => S.players.filter((p) => p.team === side && p.alive).length;
+    $('myName').textContent = `${TEAMS[mySide]} 残${up(mySide)}`; $('foeName').textContent = `残${up(foeSide)} ${TEAMS[foeSide]}`;
+    $('foeScore').textContent = S.score[foeSide] ?? 0;
+  } else if (foes.length === 1) {
+    $('myName').textContent = S.myName; $('foeName').textContent = foes[0].name;
+    $('foeScore').textContent = S.score[foes[0].id] ?? 0;
+  } else {
+    $('myName').textContent = S.myName; $('foeName').textContent = '残りの敵';
+    $('foeScore').textContent = foes.filter((p) => p.alive).length;
+  }
+}
+let feed = [];
+function addFeed(text) { feed = [...feed, text].slice(-4); $('feed').textContent = feed.join('\n'); later(() => { feed = feed.filter((x) => x !== text); $('feed').textContent = feed.join('\n'); }, 6000); }
+function clearFeed() { feed = []; $('feed').textContent = ''; }
+
+function drawBrackets(box, lock, label) {
+  const el = $('brackets');
+  el.hidden = !box;
+  if (!box) return;
+  const r = vision.toScreen(box, innerWidth, innerHeight);
+  Object.assign(el.style, { transform: `translate(${r.x}px,${r.y}px)`, width: `${r.w}px`, height: `${r.h}px` });
+  el.classList.toggle('lock', lock);
+  $('lockLabel').textContent = label;
+}
+let looping = false;
+function startLoop() { if (!looping) { looping = true; requestAnimationFrame(loop); } }
+function loop() {
+  if (S.phase === 'scan') { tickScan(); requestAnimationFrame(loop); return; }
+  if ($('hud').hidden) { looping = false; return; }
+  const now = performance.now();
+  if (S.reloading && now >= S.reloading) { S.reloading = 0; S.ammo[S.weapon] = WEAPONS[S.weapon].mag; renderHud(); }
+  tickChest(now);
+  if (S.firing && canAct() && !S.reloading && !S.opening && now >= S.nextShot) shoot(now);
+
+  recognize();
+  const target = acquire();
+  $('cross').classList.toggle('lock', !!target?.enemy);
+  const shown = target?.box ?? vision.fresh().reduce((a, b) => (!a || b.score > a.score ? b : a), null);
+  drawBrackets(shown, !!target?.enemy, target?.label ?? '');
+  gunView.render(S.aiming);
+  requestAnimationFrame(loop);
+}
+
+/* ---------- 操作 ---------- */
+function hold(el, down, up) {
+  el.addEventListener('pointerdown', (e) => { e.preventDefault(); try { el.setPointerCapture(e.pointerId); } catch { /* 合成イベント */ } down(); });
+  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(t, () => up?.());
+}
+hold($('fire'), () => { if (canAct()) { S.firing = true; $('fire').classList.add('on'); } }, () => { if (WEAPONS[S.weapon].auto) S.firing = false; $('fire').classList.remove('on'); });
+hold($('aim'), () => { if (!S.reloading && !S.opening && ['fight', 'countdown'].includes(S.phase)) setAim(!S.aiming); });
+hold($('reload'), reload);
+hold($('swap'), swapWeapon);
+hold($('chest'), openChest);
+$('quit').onclick = () => { if (S.role === 'solo' || confirm(S.role === 'host' ? '部屋を閉じると全員の対戦が終わります。閉じますか?' : '対戦をやめて部屋を出ますか?')) backHome(); };
+for (const t of ['touchmove', 'gesturestart', 'dblclick', 'contextmenu']) document.addEventListener(t, (e) => { if (document.body.classList.contains('live')) e.preventDefault(); }, { passive: false });
+addEventListener('resize', () => gunView?.resize());
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { S.firing = false; return; }
+  if (S.role) { keepAwake(); $('cam').play().catch(() => {}); }
+});
+if (params.has('debug')) window.__game = { S, vision, net, locator };

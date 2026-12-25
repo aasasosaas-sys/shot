@@ -1,0 +1,80 @@
+// 「撃った相手が誰か」を当てる方式の比較実験。 node test/sim/compare.js
+// 乱数の種は、設定の調整に使ったもの(1〜10)とは別にしている。誤差の大きさは仮定値。実機の成績ではなく、方式どうしの優劣を見るためのもの。
+import { Locator, wrap } from '../../js/locate.js';
+
+function rng(seed) { return () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+
+export function trial({ tuning, noise = 1, seed, n = 4, size = 15, seconds = 120, method, colorGap = 0, lineup = true }) {
+  const R = rng(seed), G = () => Math.sqrt(-2 * Math.log(1 - R())) * Math.cos(2 * Math.PI * R());
+  const DT = 0.1, ids = Array.from({ length: n }, (_, i) => `p${i}`);
+  const ps = ids.map((id, i) => ({
+    id, x: i * 0.6, y: 0, h: 0, goal: null, look: 0, walked: 0,
+    bias: lineup ? G() * 0.05 * noise : G() * 0.3, drift: G() * 0.0006 * noise, stride: 1 + G() * 0.12, // 向きのずれ、毎秒のずれ、歩幅の癖
+    gps: { x: G() * 5, y: G() * 5 }, side: 0,
+  }));
+  const loc = method.locator ? new Locator(method.locator, tuning) : null; // 全端末が同じデータを共有するので1つで足りる
+  loc?.reset(ids, lineup ? undefined : 0.35);
+  let right = 0, total = 0;
+  for (let step = 0; step < seconds / DT; step++) {
+    const t = step * DT;
+    for (const p of ps) {
+      if (!p.goal || Math.hypot(p.goal.x - p.x, p.goal.y - p.y) < 0.5) p.goal = { x: (R() - 0.5) * size, y: (R() - 0.5) * size, v: 0.6 + R() * 2 };
+      if (R() < 0.04) p.look = Math.floor(R() * n);
+      const go = Math.atan2(p.goal.x - p.x, p.goal.y - p.y), q = ps[p.look];
+      const want = q !== p && step > 50 ? Math.atan2(q.x - p.x, q.y - p.y) : go;
+      p.h = wrap(p.h + Math.max(-0.35, Math.min(0.35, wrap(want - p.h))));
+      const len = p.goal.v * DT; p.x += Math.sin(go) * len; p.y += Math.cos(go) * len;
+      p.walked += len; p.steps = 0;
+      p.yaw = wrap(p.h + p.bias + p.drift * t + G() * 0.03 * noise);
+      while (p.walked > 0.7) { p.walked -= 0.7; p.steps += 0.7 * p.stride; }
+      p.gps.x += -p.gps.x * 0.002 + G() * 0.3; p.gps.y += -p.gps.y * 0.002 + G() * 0.3;
+    }
+    for (const p of ps) {
+      const boxes = [];
+      for (const q of ps) {
+        if (q === p) continue;
+        const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy), off = wrap(Math.atan2(dx, dy) - p.h);
+        if (Math.abs(off) > 0.35 || d < 0.8 || R() < 0.12 * noise) continue;
+        const w = 0.6 / d, x = 0.5 + Math.tan(off) * 1.34 - w / 2;
+        const color = Object.fromEntries(ps.filter((o) => o !== p).map((o) => [o.id, 0.85 + (o === q ? colorGap : 0) + G() * 0.04]));
+        boxes.push({ truth: q.id, off, bearing: p.yaw + off + G() * 0.03 * noise, dist: d * Math.exp(G() * 0.2 * noise), box: { x, y: 0.2, w, h: Math.min(0.9, 2.2 / d) }, color });
+      }
+      // 手前の人に重なって隠れた人は映らない
+      p.boxes = boxes.filter((b) => !boxes.some((o) => o !== b && o.dist < b.dist && Math.abs(o.off - b.off) < 0.04));
+      if (loc) { loc.walked(p.id, p.steps); loc.observe(p.id, p.boxes, p.yaw, t * 1000); }
+      else for (const b of p.boxes) b.who = method.pick(b, p, ps, R);
+      const aim = p.boxes.find((b) => Math.abs(b.off) < 0.05);
+      if (aim && t > 8) {
+        total++; if (aim.who === aim.truth) right++;
+      }
+    }
+  }
+  return [right, total];
+}
+
+const argmax = (o) => Object.entries(o).sort((a, b) => b[1] - a[1])[0][0];
+export const METHODS = {
+  'あてずっぽう': { pick: (b, p, ps, R) => { const o = ps.filter((q) => q !== p); return o[Math.floor(R() * o.length)].id; } },
+  '服の色だけ': { pick: (b) => argmax(b.color) },
+  'GPS': { pick: (b, p, ps) => argmax(Object.fromEntries(ps.filter((q) => q !== p).map((q) => {
+    const dx = q.x + q.gps.x - p.x - p.gps.x, dy = q.y + q.gps.y - p.y - p.gps.y;
+    return [q.id, -Math.hypot(dx - Math.sin(b.bearing) * b.dist, dy - Math.cos(b.bearing) * b.dist)];
+  }))) },
+  '視線の突き合わせだけ': { locator: { geometry: false } },
+  '位置の逆算だけ': { locator: { mutual: false } },
+  '位置の逆算+視線': { locator: {} },
+};
+export function accuracy(method, opts, trials = 30, first = 1) {
+  let r = 0, t = 0;
+  for (let seed = first; seed < first + trials; seed++) { const [a, b] = trial({ seed, method, ...opts }); r += a; t += b; }
+  return r / t;
+}
+
+if (process.argv[1]?.endsWith('compare.js')) {
+  const cases = { '同じ服/4人/15m': {}, '少し違う/4人/15m': { colorGap: 0.05 }, '違う服/4人/15m': { colorGap: 0.4 }, '同じ服/4人/7m': { size: 7 }, '同じ服/8人/20m': { n: 8, size: 20 }, '同じ服/整列なし': { lineup: false }, '同じ服/誤差1.5倍': { noise: 1.5 } };
+  const only = process.argv[2]; // 条件名の一部を渡すと、その条件だけ試す
+  for (const c of Object.keys(cases)) if (only && !c.includes(only)) delete cases[c];
+  const rows = {};
+  for (const [name, m] of Object.entries(METHODS)) rows[name] = Object.fromEntries(Object.entries(cases).map(([c, o]) => [c, `${Math.round(accuracy(m, o, 12, 1000) * 100)}%`]));
+  console.table(rows);
+}

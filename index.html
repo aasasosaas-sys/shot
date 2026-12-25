@@ -42,11 +42,13 @@
   <div id="hurt"></div>
 
   <div class="top">
-    <button id="quit" aria-label="対戦をやめる">✕</button>
     <div id="score"><span id="myName"></span><b id="myScore">0</b><b id="foeScore">0</b><span id="foeName"></span></div>
   </div>
   <div id="life"><span>HP</span><div><i></i></div><div id="armor" hidden><i></i></div><b>100</b></div>
   <button id="chest"><b></b><span></span><i></i></button>
+  <button id="mic"></button>
+  <button id="quit" aria-label="対戦をやめる">✕</button>
+  <div id="talking"></div>
   <div id="effects"></div>
   <div id="feed"></div>
   <div id="ammo"><em></em><b>30</b><span>30</span></div>
@@ -54,6 +56,12 @@
   <button id="aim" class="pad">AIM</button>
   <button id="swap"><img id="swapImg" alt=""><span id="swapName"></span></button>
   <button id="fire" class="pad">FIRE</button>
+  <div id="editor" hidden>
+    <p>ボタンを指で動かして配置します。縦向きと横向きは別々に保存されます。</p>
+    <label><span>選んだボタンの大きさ</span><input type="range" id="padSize" step="0.05"></label>
+    <label><span>ボタンの濃さ</span><input type="range" id="padOpacity" min="0.3" max="1" step="0.05"></label>
+    <div><button id="padFlip">左右を反転</button><button id="padReset">最初に戻す</button><button id="padDone">完了</button></div>
+  </div>
   <div id="banner" role="status"><strong></strong><span></span></div>
 </div>
 
@@ -61,6 +69,7 @@
   <header>
     <button id="back" hidden>戻る</button>
     <h1>ARサバゲー</h1>
+    <button id="gear">設定</button>
     <button id="toGacha" class="wallet" aria-label="ガチャを開く"><b class="coins">0</b>コイン</button>
   </header>
 
@@ -85,17 +94,17 @@
     <button id="install">ホーム画面にアプリとして追加</button>
     <p id="installHelp" role="status"></p>
     <details>
-      <summary>遊び方と設定</summary>
+      <summary>遊び方</summary>
       <ul>
         <li>スマホを横向きに持ち、照準を相手の体に重ねてFIRE。頭はダメージが大きくなります。</li>
         <li>AIMで拡大。遠い相手には拡大したほうが当たりやすくなります。</li>
         <li>約30m歩くごとに宝箱が1つ手に入ります。右上のボタンで開けると、装備か、武器庫で選んだ限定武器が出ます。開けている間は撃てません。</li>
+        <li>部屋で「ボイスチャットに参加」を押すと、離れても話せます。対戦中は左上のマイクで入り切り。チーム戦の間は味方にだけ聞こえます。近くにいるときはイヤホンを使うと、音が回りにくくなります。</li>
         <li>HPが0になるとラウンド終了。先に決めた本数を取ったほうの勝ちです。</li>
         <li>1対1では、映った人は全員「相手」と判定されます。3人以上では、位置の逆算と服装で見分けます。違う色の上着や目印があると、より正確です。ほかの人が映らない場所で遊んでください。</li>
       </ul>
-      <label class="check"><input type="checkbox" id="cpu">互換モード(人の枠が出ない、ずれるとき)</label>
     </details>
-    <p class="note">画面を見ながら走ると危険です。道路、階段、人混みでは遊ばないでください。カメラ映像は端末の中だけで処理し、外に送りません。3人以上の対戦では、位置と服の色を表す数値だけを参加者に送ります。</p>
+    <p class="note">画面を見ながら走ると危険です。道路、階段、人混みでは遊ばないでください。カメラ映像は端末の中だけで処理し、外に送りません。3人以上の対戦では、位置と服の色を表す数値だけを参加者に送ります。マイクはボイスチャットに参加したときだけ使い、声は参加者どうしで直接やり取りします。録音はしません。</p>
   </section>
 
   <section id="armory" hidden>
@@ -113,6 +122,23 @@
     </div>
   </section>
 
+  <section id="settings" hidden>
+    <div class="col">
+      <h2>設定</h2>
+      <fieldset id="quality"><legend>銃の画質</legend></fieldset>
+      <p class="note">自動は、動きが遅い端末で画質を下げます。電池の減りや熱さが気になるときは軽量にしてください。人を見つける精度は変わりません。</p>
+      <label class="slide"><span>効果音</span><input type="range" id="sfxVolume" min="0" max="1" step="0.05"><output></output></label>
+      <label class="slide"><span>ボイス</span><input type="range" id="voiceVolume" min="0" max="1" step="0.05"><output></output></label>
+      <p class="note">iPhoneでは、ボイスの音量は本体のボタンで変えてください。</p>
+    </div>
+    <div class="col">
+      <button id="editLayout" class="main">ボタンの配置を変える</button>
+      <label class="check"><input type="checkbox" id="vibration">振動</label>
+      <label class="check"><input type="checkbox" id="shake">画面の揺れ</label>
+      <label class="check"><input type="checkbox" id="cpu">互換モード(人の枠が出ない、ずれるとき)</label>
+    </div>
+  </section>
+
   <section id="lobby" hidden>
     <div class="col">
       <h2 id="lobbyTitle"></h2>
@@ -124,6 +150,7 @@
         <div id="qr"></div>
         <div><p>相手のカメラでQRを読むか、コードを入力</p><output id="roomCode"></output><button id="share">招待リンクを送る</button></div>
       </div>
+      <div id="voice"><button id="voiceJoin">ボイスチャットに参加</button><button id="voiceMic" hidden></button></div>
       <fieldset id="mode"><legend>対戦方法</legend>
         <label><input type="radio" name="mode" value="ffa" checked><span>個人戦</span></label>
         <label><input type="radio" name="mode" value="team"><span>チーム戦</span></label>

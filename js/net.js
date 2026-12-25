@@ -16,7 +16,7 @@ const MESSAGES = {
 };
 const toError = (e) => new Error(MESSAGES[e?.type] ?? '接続サーバーにつながりませんでした。通信状況を確認してください。');
 
-/** イベント: joined / left / message。detail.idは相手の番号(参加者から見た部屋主は'p0')。 */
+/** イベント: joined / left / message / call(音声の呼び出し)。detail.idは相手の番号(参加者から見た部屋主は'p0')。 */
 export class Net extends EventTarget {
   conns = new Map();
   peer = null;
@@ -28,6 +28,7 @@ export class Net extends EventTarget {
     return new Promise((resolve, reject) => {
       const peer = this.peer = id ? new Peer(id, options()) : new Peer(options());
       peer.on('open', () => resolve(peer));
+      peer.on('call', (call) => this.emit('call', call));
       peer.on('error', (e) => { reject(toError(e)); this.emit('peererror', toError(e)); });
       // 紹介サーバーだけ切れても対戦は続く。後から参加できるよう繋ぎ直す
       peer.on('disconnected', () => setTimeout(() => { if (this.peer === peer && !peer.destroyed && peer.disconnected) peer.reconnect(); }, 1500));
@@ -84,6 +85,9 @@ export class Net extends EventTarget {
     conn.on('close', drop);
     conn.on('error', drop);
   }
+
+  /** 接続から分かる、相手の接続番号。 */
+  peerOf(id) { return this.conns.get(id)?.peer ?? ''; }
 
   send(id, m) { const c = this.conns.get(id); if (c?.open) c.send(m); }
   broadcast(m) { for (const id of this.conns.keys()) this.send(id, m); }

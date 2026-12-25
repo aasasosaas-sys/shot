@@ -1,0 +1,44 @@
+// 効果音はすべてその場で合成する(音声ファイルなし)。
+let ctx, noise;
+
+export function unlockAudio() {
+  ctx ??= new (window.AudioContext ?? window.webkitAudioContext)();
+  ctx.resume();
+  if (noise) return;
+  noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+  const d = noise.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+}
+
+function burst(dur, freq, vol, type = 'lowpass', delay = 0) {
+  if (!ctx) return;
+  const t = ctx.currentTime + delay, s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+  s.buffer = noise; f.type = type; f.frequency.setValueAtTime(freq, t); f.frequency.exponentialRampToValueAtTime(freq / 6, t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  s.connect(f).connect(g).connect(ctx.destination); s.start(t, Math.random() * 0.3, dur);
+}
+function tone(from, to, dur, vol, type = 'square', delay = 0) {
+  if (!ctx) return;
+  const t = ctx.currentTime + delay, o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = type; o.frequency.setValueAtTime(from, t); o.frequency.exponentialRampToValueAtTime(to, t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + dur);
+}
+
+export const sfx = {
+  rifle() { burst(0.16, 5200, 0.5); tone(170, 50, 0.1, 0.4, 'triangle'); },
+  shotgun() { burst(0.45, 3200, 0.9); tone(120, 35, 0.25, 0.7, 'triangle'); burst(0.07, 4000, 0.25, 'highpass', 0.42); burst(0.07, 3000, 0.25, 'highpass', 0.58); },
+  sniper() { burst(0.8, 6500, 0.8); tone(210, 35, 0.3, 0.7, 'triangle'); },
+  empty() { tone(1400, 900, 0.03, 0.15); },
+  reload(ms) { for (const p of [0.1, 0.6, 0.85]) burst(0.06, 4500, 0.3, 'highpass', (ms / 1000) * p); },
+  hit() { tone(1500, 1300, 0.06, 0.2, 'sine'); },
+  head() { tone(2100, 2000, 0.07, 0.25, 'sine'); tone(2800, 2600, 0.1, 0.2, 'sine', 0.05); },
+  hurt() { burst(0.2, 700, 0.8); tone(140, 60, 0.2, 0.5, 'sawtooth'); },
+  tick() { tone(700, 690, 0.1, 0.2, 'square'); },
+  go() { tone(1050, 1040, 0.45, 0.25, 'square'); },
+  chest() { tone(880, 1320, 0.12, 0.2, 'sine'); tone(1320, 1760, 0.2, 0.2, 'sine', 0.12); },
+  open() { burst(0.3, 900, 0.3, 'bandpass'); },
+  loot() { [659, 880, 1175, 1568].forEach((f, i) => tone(f, f, 0.18, 0.18, 'triangle', i * 0.07)); },
+  win() { [523, 659, 784, 1047].forEach((f, i) => tone(f, f, 0.22, 0.2, 'square', i * 0.12)); },
+  lose() { [392, 330, 262].forEach((f, i) => tone(f, f * 0.98, 0.3, 0.2, 'square', i * 0.18)); },
+};

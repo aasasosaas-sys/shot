@@ -139,8 +139,8 @@ export class GunView {
   #light(x, y, z) { this.sun.target.position.set(x, y, z); this.sun.position.set(x - 1.3, y + 2.6, z + 1.4); }
 
   /** 対戦中の構え。 */
-  render(aiming, firing = false) {
-    if (performance.now() - this.last < (prefs.quality === 'low' ? 30 : 14)) return; // 120Hzの画面でも60コマまで。軽量は30コマ
+  render(aiming, firing = false, force = false) {
+    if (!force && performance.now() - this.last < (prefs.quality === 'low' ? 30 : 14)) return; // 120Hzの画面でも60コマまで。軽量は30コマ
     this.#adapt(performance.now() - this.last); this.sun.castShadow = prefs.quality === 'high'; // 対戦中の影は「高」だけ
     const [now, dt] = this.#tick(), g = this.#model(this.id), u = g.userData;
     this.renderer.toneMappingExposure = 1.05; this.camera.fov = 50; this.camera.position.set(0, 0, 0); this.camera.rotation.set(0, 0, 0); this.camera.updateProjectionMatrix();

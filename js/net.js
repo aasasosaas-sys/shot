@@ -29,6 +29,9 @@ export class Net extends EventTarget {
       const peer = this.peer = id ? new Peer(id, options()) : new Peer(options());
       peer.on('open', () => resolve(peer));
       peer.on('call', (call) => this.emit('call', call));
+      // 中継サーバーが無反応のまま待たせ続けない
+      const timer = setTimeout(() => { reject(new Error('接続用のサーバーから返事がありません。通信状況を確認して、もう一度押してください。')); if (!peer.open) peer.destroy(); }, 15000);
+      peer.on('open', () => clearTimeout(timer)); peer.on('error', () => clearTimeout(timer));
       peer.on('error', (e) => { reject(toError(e)); this.emit('peererror', toError(e)); });
       // 紹介サーバーだけ切れても対戦は続く。後から参加できるよう繋ぎ直す
       peer.on('disconnected', () => setTimeout(() => { if (this.peer === peer && !peer.destroyed && peer.disconnected) peer.reconnect(); }, 1500));

@@ -24,7 +24,7 @@ h2{margin:0;font:900 25px/1.3 var(--disp)}p{margin:0}
 #menu button:disabled{background:var(--raise);border-color:var(--raise);color:var(--mute);cursor:default}
 #menu .wallet{min-height:44px;font-size:12px;padding:0 14px;background:#0005}.wallet b{font:600 23px/1 var(--num);margin-right:5px;color:#ffc54a;vertical-align:-2px}
 #back{padding:0 14px}#menu #gear{min-height:44px;padding:0 12px;font-size:13px;background:#0005}
-@media (max-width:479px){[data-view=armory] h1,[data-view=settings] h1,[data-view=drill] h1{font-size:0}#menu header{gap:8px}h1{font-size:clamp(17px,6vw,24px)}}
+@media (max-width:479px){[data-view=armory] h1,[data-view=settings] h1,[data-view=drill] h1,[data-view=permit] h1{font-size:0}#menu header{gap:8px}h1{font-size:clamp(17px,6vw,24px)}}
 
 #stageWrap{position:relative;height:clamp(210px,34vh,330px);user-select:none;-webkit-user-select:none}
 #stage{position:absolute;inset:0 -8px;touch-action:pan-y;cursor:grab}#stage canvas{width:100%;height:100%;display:block}
@@ -51,7 +51,7 @@ details ul{margin:4px 0;padding-left:1.3em;color:var(--mute)}.check{display:flex
 .slide{display:grid;grid-template-columns:5em 1fr 3.4em;gap:12px;align-items:center;min-height:44px;font-weight:700;font-size:14px}.slide output{font:600 19px/1 var(--num);text-align:right}
 input[type=range]{width:100%;min-width:0;height:36px;margin:0;accent-color:var(--hot);background:none}
 #menu .slide input[type=range]{padding:0;border:0;min-height:36px;background:none}#settings .check{font-size:14px;font-weight:700}
-[data-view=settings] #stageWrap,[data-view=drill] #stageWrap{display:none}
+[data-view=settings] #stageWrap,[data-view=drill] #stageWrap,[data-view=permit] #stageWrap{display:none}
 
 /* 練習 */
 #drill .modes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:12px;align-items:start}
@@ -60,6 +60,11 @@ input[type=range]{width:100%;min-width:0;height:36px;margin:0;accent-color:var(-
 #drillResult{display:grid;grid-template-columns:1fr auto;align-items:end;gap:2px 16px;padding:16px 18px;border-radius:8px;background:var(--raise)}#drillResult strong{grid-column:1/-1;font:900 17px/1.4 var(--disp)}
 #resultScore{font:600 58px/1 var(--num)}#resultCoins{font-weight:800;color:#ffc54a;text-align:right}#resultRows{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:10px 0 0}#resultRows dt{font-size:11.5px;color:var(--mute)}#resultRows dd{margin:0;font:600 22px/1.2 var(--num)}
 
+#permit{grid-template-columns:auto minmax(0,1fr);gap:28px;align-items:center;max-width:720px;margin:0 auto}#permit:not([hidden]){display:grid}#permit p{margin:8px 0}#permit button{width:100%;margin-top:8px}#permitSteps{margin:0;padding-left:1.4em;font-size:14px}
+#permitView{position:relative;width:176px;height:176px;border-radius:50%;background:radial-gradient(circle,#0000 24%,#fff2 24.5% 25.5%,#0000 26%),linear-gradient(#0000 49.6%,#fff2 49.6% 50.4%,#0000 50.4%),linear-gradient(90deg,#0000 49.6%,#fff2 49.6% 50.4%,#0000 50.4%),var(--raise)}
+#permitDot{position:absolute;left:calc(50% - 14px);top:calc(50% - 14px);width:28px;height:28px;border-radius:50%;background:var(--mute)}[data-state=ok] #permitDot{background:var(--hot)}#permitState{font-weight:700}[data-state=bad] #permitState{color:var(--hot)}
+@media (max-width:520px){#permit{grid-template-columns:1fr;justify-items:center}}
+#gyroHelp button{margin-top:10px}
 #gyroHelp{padding:14px 18px;border-radius:8px;background:var(--raise);font-size:14px}#gyroHelp strong{font:900 18px/1.5 var(--disp)}#gyroHelp ol{margin:6px 0 0;padding-left:1.4em}
 #aimList{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:6px}#aimList input{position:absolute;opacity:0}#aimList span{display:grid;align-content:center;min-height:54px;padding:4px 12px;border-radius:6px;background:var(--raise);font-weight:800;font-size:14px;line-height:1.35;cursor:pointer}#aimList small{font-size:11px;font-weight:600;color:var(--mute)}
 #aimList :checked+span{background:var(--text);color:var(--ink)}#aimList :checked+span small{color:inherit}#aimList :focus-visible+span{outline:2px solid var(--hot);outline-offset:2px}#aimNote{min-height:3.4em}#resultAdvice{grid-column:1/-1;font-size:14px;margin-top:8px}#resultAdvice:empty{display:none}
@@ -108,16 +113,17 @@ fieldset label:first-of-type span{border-radius:6px 0 0 6px}fieldset label:last-
   #stageTitle strong{font-size:clamp(30px,4.4vw,56px)}#stageStats{bottom:14px;max-width:480px}#stageWrap::before{bottom:16%}
   #menu section{padding-top:4px;grid-column:2}#message{grid-column:2}
   #menu #drill{grid-column:1/-1}
-  #menu #settings{grid-column:1/-1;grid-template-columns:1fr 1fr;gap:12px 36px}[data-view=settings]#menu,[data-view=drill]#menu{background:linear-gradient(#24282b,var(--bg) 70%)}
+  #menu #permit{grid-column:1/-1;gap:36px;align-self:center;justify-self:center}#menu #settings{grid-column:1/-1;grid-template-columns:1fr 1fr;gap:12px 36px}[data-view=settings]#menu,[data-view=drill]#menu,[data-view=permit]#menu{background:linear-gradient(#24282b,var(--bg) 70%)}
   #menu #lobby{grid-column:1/-1;grid-template-columns:minmax(0,1.3fr) minmax(300px,1fr);gap:12px 28px}[data-view=lobby]#menu{background:linear-gradient(#24282b,var(--bg) 70%)}
 }
 
 /* ---- 対戦中 ---- */
 .playing,.playing body{overflow:hidden;background:#000;overscroll-behavior:none;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 #gun canvas{width:100%;height:100%;display:block}
-#cam,#gun,#hud{position:fixed;inset:0;width:100%;height:100%}
-#cam{object-fit:cover;transition:transform .14s ease-out}#gun{pointer-events:none}
-body:not(.live) #cam,body:not(.live) #gun{visibility:hidden}
+#cam,#view,#gun,#hud{position:fixed;inset:0;width:100%;height:100%}
+#view{object-fit:cover;pointer-events:none}#cam{object-fit:cover;transition:transform .14s ease-out}#gun{pointer-events:none}
+.drill #cam{transition:none}
+body:not(.live) #view,body:not(.live) #cam,body:not(.live) #gun{visibility:hidden}
 #hud{color:#fff;z-index:3;font-weight:800;text-shadow:0 1px 3px #0009;touch-action:none}
 #hud>*{position:absolute}
 .top{top:var(--t);left:var(--l);right:var(--r);display:flex;justify-content:center;align-items:center}

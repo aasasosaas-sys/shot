@@ -3,6 +3,8 @@ import { DETECTION_MAX_AGE_MS } from './rules.js';
 import { readSignature } from './identity.js';
 
 const INPUT = 384;
+/** カメラに求める大きさ。人の検出は縮めた画像で行うので、上げても判定は重くならない。 */
+const CAMERA = { max: [3840, 2160, 30], high: [1920, 1080, 60], light: [1280, 720, 30] };
 
 export class Vision {
   constructor(video) {
@@ -19,21 +21,27 @@ export class Vision {
     this.running = null;
   }
 
-  async openCamera() {
+  async openCamera(quality = 'high') {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('このブラウザではカメラを使えません。SafariかChromeで、https:// のページを開いてください。');
-    if (this.stream?.getVideoTracks()[0]?.readyState === 'live') return;
+    if (this.stream?.getVideoTracks()[0]?.readyState === 'live' && this.quality === quality) return;
+    this.closeCamera();
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
-      });
+      const ask = ([width, height, rate]) => navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: width }, height: { ideal: height }, frameRate: { ideal: rate } } });
+      // 高い画質で開けない端末では、下げて開き直す
+      this.stream = await ask(CAMERA[quality] ?? CAMERA.high).catch((e) => { if (e.name === 'NotAllowedError') throw e; return ask(CAMERA.light); });
+      this.quality = quality;
     } catch (e) {
       throw new Error(e.name === 'NotAllowedError'
         ? 'カメラが許可されていません。ブラウザのサイト設定でカメラを許可してから、もう一度押してください。'
         : 'カメラを開けませんでした。ほかのアプリがカメラを使っていないか確認してください。');
     }
+    const track = this.stream.getVideoTracks()[0], can = track.getCapabilities?.() ?? {}, advanced = {};
+    for (const k of ['focusMode', 'exposureMode', 'whiteBalanceMode']) if (can[k]?.includes?.('continuous')) advanced[k] = 'continuous';
+    if (Object.keys(advanced).length) track.applyConstraints({ advanced: [advanced] }).catch(() => { /* 自動のまま使う */ });
     this.video.srcObject = this.stream;
-    await this.video.play();
+    // まれに映像が始まらないまま止まる。待たせ続けずに、やり直せるようにする
+    let timer; const slow = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('カメラの映像が始まりませんでした。もう一度押してください。')), 12000); });
+    try { await Promise.race([this.video.play(), slow]); } catch (e) { this.closeCamera(); throw e; } finally { clearTimeout(timer); }
   }
 
   loadModel(cpu) {

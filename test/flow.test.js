@@ -49,3 +49,9 @@ test('何も写らなければ見失ったと知らせ、向きは保ち、戻�
   const r = run((i) => pose(i < 20 ? i : 19, 0), 60, (i) => ({ blank: i > 25 && i < 40 })); assert.ok(r.worst < 1.5, r.worst); assert.equal(r.t.lost, 0);
   const b = new CameraTurn(), random = rng(1); b.push(shot(I3, random), W, H, F); assert.equal(b.push(shot(I3, random, { blank: true }), W, H, F), false);
 });
+test('コマが途切れて向きを誤っても、前に見た景色で直る', () => {
+  const at = (i) => pose(22 * Math.sin(i / 11), 0), random = rng(6), t = new CameraTurn(); t.reset(at(0));
+  for (let i = 0; i < 80; i++) t.push(shot(at(i), random), W, H, F);
+  t.pose = multiply(rotation([0, 10 * D, 0]), t.pose); assert.ok(gap(t.pose, at(79)) > 9);
+  for (let i = 80; i < 150; i++) t.push(shot(at(i), random), W, H, F); assert.ok(gap(t.pose, at(149)) < 1.5, gap(t.pose, at(149)));
+});

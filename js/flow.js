@@ -21,7 +21,7 @@ export function vectorOf(m) {
   return s < 1e-9 ? [0, 0, 0] : v.map((x) => (x / (2 * s)) * a);
 }
 /** 誤差のたまった回転を整える。 */
-const tidy = (m) => { const x = unit(m[0]), z = unit(cross(x, m[1])); return [x, cross(z, x), z]; };
+export const tidy = (m) => { const x = unit(m[0]), z = unit(cross(x, m[1])); return [x, cross(z, x), z]; };
 function solve3(a, g) {
   const c = [cross(a[1], a[2]), cross(a[2], a[0]), cross(a[0], a[1])], d = dot(a[0], c[0]);
   return Math.abs(d) < 1e-12 ? null : [0, 1, 2].map((i) => (c[0][i] * g[0] + c[1][i] * g[1] + c[2][i] * g[2]) / d);
@@ -38,7 +38,7 @@ export function pyramid(img, w, h) {
   return out;
 }
 /** 縦にも横にも特徴のある点を、画面全体から偏りなく選ぶ。 */
-function corners({ img, w, h }) {
+export function corners({ img, w, h }) {
   const nx = w >= h ? 9 : 5, ny = w >= h ? 5 : 9, pad = R + 2, out = [];
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
     let best = 0, at = null;
@@ -84,7 +84,7 @@ function follow(from, to, [px, py], guess) {
 }
 
 /** 2枚の画像の間の回転。前のコマで方向bに見えたものは、次のコマで turn·b に見える。 */
-function turnBetween(from, points, to, focal, guess) {
+export function turnBetween(from, points, to, focal, guess) {
   const { w, h } = to[0], cx = (w - 1) / 2, cy = (h - 1) / 2, ray = ([x, y]) => unit([(x - cx) / focal, (cy - y) / focal, -1]), pairs = [];
   for (const p of points) {
     const b = ray(p), g = apply(guess, b); if (g[2] > -0.2) continue;
@@ -118,19 +118,19 @@ export class CameraTurn {
     else { this.lost++; this.#speed = I3; }
     // 前に見た景色に戻ったら、覚えておいた向きと照らし合わせて、たまったずれを直す
     if (++this.#count % 5 === 0 || this.lost) {
-      const near = this.#nearest();
-      if (near && near.angle < (this.lost ? 0.5 : 0.17)) {
-        const seen = turnBetween(near.key.pyr, near.key.points, pyr, focal, multiply(transpose(this.pose), near.key.pose));
-        if (seen) { const real = multiply(near.key.pose, transpose(seen)), off = vectorOf(multiply(real, transpose(this.pose))); if (Math.hypot(...off) < (this.lost ? 0.6 : 0.1)) { this.pose = tidy(multiply(rotation(off.map((v) => v * (this.lost ? 1 : 0.3))), this.pose)); this.lost = 0; } }
+      const near = this.#nearest(), limit = this.lost ? 0.5 : 0.3;
+      // 古い景色ほどずれが少ないので、先に覚えたものから照らし合わせる
+      search: for (const { key } of this.#keys.map((k) => ({ key: k, angle: this.#angle(k) })).filter((k) => k.angle < limit).slice(0, 2)) for (const guess of [multiply(transpose(this.pose), key.pose), I3]) {
+        const seen = turnBetween(key.pyr, key.points, pyr, focal, guess); if (!seen) continue;
+        const real = multiply(key.pose, transpose(seen)), off = vectorOf(multiply(real, transpose(this.pose))), size = Math.hypot(...off); if (size > 0.6) continue;
+        this.pose = tidy(multiply(rotation(off.map((v) => v * (this.lost || size > 0.05 ? 1 : 0.3))), this.pose)); // 大きくずれていたら、一度で戻す
+        this.lost = 0; break search;
       }
       if (!this.lost && points.length > 14 && (!near || near.angle > 0.2)) this.#keep(pyr, points);
     }
     return this.lost === 0;
   }
-  #nearest() {
-    let best = null; const z = this.pose.map((r) => r[2]);
-    for (const key of this.#keys) { const angle = Math.acos(Math.min(1, dot(z, key.pose.map((r) => r[2])))); if (!best || angle < best.angle) best = { key, angle }; }
-    return best;
-  }
+  #angle(key) { return Math.acos(Math.min(1, this.pose.reduce((s, r, i) => s + r[2] * key.pose[i][2], 0))); }
+  #nearest() { let best = null; for (const key of this.#keys) { const angle = this.#angle(key); if (!best || angle < best.angle) best = { key, angle }; } return best; }
   #keep(pyr, points) { this.#keys.push({ pyr, points, pose: this.pose }); if (this.#keys.length > MAX_KEYS) this.#keys.splice(1, 1); }
 }

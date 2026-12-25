@@ -1,5 +1,5 @@
 // 設定画面と、対戦中のボタンの配置。
-import { prefs, savePrefs, QUALITY, MOVABLE, SCALE, keepInside } from './prefs.js';
+import { prefs, savePrefs, QUALITY, CAMERA, MOVABLE, SCALE, keepInside } from './prefs.js';
 import { sfx, unlockAudio } from './audio.js';
 import { haptic, shake } from './haptics.js';
 
@@ -77,10 +77,10 @@ $('padDone').onclick = () => { stopEditing(); onDone?.(); };
 addEventListener('resize', () => { if (hud.hidden) return; applyLayout(); if (editing) pick(picked); });
 
 /* ---------- 設定画面 ---------- */
-$('quality').append(...Object.entries(QUALITY).map(([id, name]) => {
+for (const [key, list] of [['quality', QUALITY], ['camera', CAMERA]]) $(key).append(...Object.entries(list).map(([id, name]) => {
   const l = document.createElement('label'), i = document.createElement('input'), s = document.createElement('span');
-  i.type = 'radio'; i.name = 'quality'; i.value = id; i.checked = prefs.quality === id; s.textContent = name;
-  i.onchange = () => savePrefs({ quality: id }); l.append(i, s); return l;
+  i.type = 'radio'; i.name = key; i.value = id; i.checked = prefs[key] === id; s.textContent = name;
+  i.onchange = () => savePrefs({ [key]: id }); l.append(i, s); return l;
 }));
 for (const [id, key, test] of [['sfxVolume', 'sfx', () => sfx.rifle()], ['voiceVolume', 'voice', null]]) {
   const el = $(id), show = () => { el.nextElementSibling.textContent = `${Math.round(el.value * 100)}%`; };

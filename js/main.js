@@ -6,8 +6,10 @@ import { setupInstall } from './install.js';
 import { sfx, unlockAudio } from './audio.js';
 import { Voice } from './voice.js';
 import { haptic, shake } from './haptics.js';
+import { prefs } from './prefs.js';
 import { applyLayout, startEditing, stopEditing, isEditing } from './settings.js';
-import { STEP_METERS, requestMotion, watchSteps, watchYaw } from './steps.js';
+import { needsPermit, motionAlive, askPermit, openPermit, closePermit } from './permit.js';
+import { STEP_METERS, watchSteps, watchYaw } from './steps.js';
 import { compare, zoneWeights, lookalikes, averageSignature, cleanSignature } from './identity.js';
 import { Locator, sight, wrap } from './locate.js';
 import { REWARD, SKINS } from './collection.js';
@@ -66,6 +68,7 @@ addEventListener('hashchange', () => { // 開いたまま別の招待リンク�
 
 const message = (t = '') => { $('message').textContent = t; };
 function show(id) {
+  if (id !== 'permit') closePermit();
   stopEditing();
   $('menu').hidden = id === null;
   $('home').hidden = id !== 'home';
@@ -73,7 +76,8 @@ function show(id) {
   $('armory').hidden = id !== 'armory';
   $('settings').hidden = id !== 'settings';
   $('drill').hidden = id !== 'drill';
-  $('back').hidden = !['armory', 'settings', 'drill'].includes(id);
+  $('permit').hidden = id !== 'permit';
+  $('back').hidden = !['armory', 'settings', 'drill', 'permit'].includes(id);
   $('gear').hidden = id === 'settings';
   $('menu').dataset.view = id ?? '';
   if (id !== 'home' && id !== 'armory') closeStage();
@@ -86,16 +90,15 @@ function show(id) {
 
 /** カメラ・音・全画面の準備。必ずボタン操作の中から呼ぶ。 */
 async function prepare() {
+  if (needsPermit()) { const from = $('menu').dataset.view; await askPermit(show); show(from); }
   unlockAudio();
-  const motion = requestMotion();
   message();
   S.myName = cleanName($('name').value);
   store.set('name', $('name').value.trim());
   S.slots = loadout(); S.weapon = S.baseWeapon = S.slots[0];
   const gun = loadGun();
   gun.catch(() => { /* 下のawaitで知らせる */ });
-  S.motionAllowed = await motion;
-  await vision.openCamera();
+  await vision.openCamera(prefs.camera);
   gunView = await gun;
 }
 function goFullscreen() {
@@ -134,10 +137,13 @@ const toArmory = (slot, tab) => { cancelStart(); message(); show('armory'); open
 $('toArmory').onclick = () => toArmory(0);
 $('toArmory').addEventListener('open', (e) => toArmory(e.detail));
 $('toGacha').onclick = () => { if (!S.role) toArmory(0, 'gacha'); };
-const goBack = () => { cancelStart(); message(); if (S.role) { show('lobby'); renderLobby(); } else { show('home'); openHome(); } };
+const goBack = () => { const at = $('menu').dataset.view; cancelStart(); message(); if (at === 'permit' && permitFrom === 'settings') { permitFrom = ''; toSettings(); } else if (S.role) { show('lobby'); renderLobby(); } else { show('home'); openHome(); } };
 $('back').onclick = goBack;
 const toSettings = () => { cancelStart(); message(); show('settings'); scrollTo(0, 0); };
 $('gear').onclick = toSettings;
+let permitFrom = '';
+$('checkMotion').onclick = () => { permitFrom = 'settings'; openPermit(show); scrollTo(0, 0); };
+$('gyroOpen').onclick = () => { permitFrom = ''; openPermit(show); scrollTo(0, 0); };
 $('editLayout').onclick = () => {
   show(null); renderChest();
   $('swapName').textContent = WEAPONS[loadout()[1]].name; setThumbnail($('swapImg'), loadout()[1], skinOf(loadout()[1])); $('swap').dataset.face = '';
@@ -166,16 +172,8 @@ $('joinForm').onsubmit = (ev) => {
     enterLobby();
   });
 };
-/** センサーが使えないときの直し方。 */
-function showGyroHelp() {
-  const apple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  $('gyroSteps').replaceChildren(...(apple
-    ? ['このページ(アプリ)を完全に閉じて、開き直す', 'もう一度始めると「動作と方向へのアクセス」を聞かれるので「許可」を押す', '聞かれないときは、LINEなどのアプリ内ではなくSafariで開く']
-    : ['Chromeのアドレスバー左のアイコンを押し、「権限」か「サイトの設定」を開く', '「モーションセンサー」を許可にする', 'ページを開き直して、もう一度始める。LINEなどのアプリ内で開いているときは、Chromeで開く']
-  ).map((t) => { const li = document.createElement('li'); li.textContent = t; return li; }));
-  $('gyroWhy').textContent = S.motionAllowed === false ? 'センサーが許可されていないので、カメラの映像で動かしました' : 'センサーの反応がないので、カメラの映像で動かしました';
-  $('gyroHelp').hidden = false;
-}
+/** センサーが使えず、カメラの映像で動かしたことを知らせる。 */
+function showGyroHelp() { $('gyroHelp').hidden = false; }
 const toDrill = () => { message(); $('drillResult').hidden = $('gyroHelp').hidden = true; show('drill'); renderTraining(); scrollTo(0, 0); };
 $('practice').onclick = toDrill;
 const startDrill = (kind, button) => guarded(button, async (e) => {
@@ -183,7 +181,7 @@ const startDrill = (kind, button) => guarded(button, async (e) => {
   goFullscreen();
   await prepared;
   training.pose.start();
-  const [moving] = await Promise.all([training.pose.ready(S.motionAllowed === false ? 0 : 2000), training.load(gunView)]);
+  const [moving] = await Promise.all([training.pose.ready(matchMedia('(pointer: coarse)').matches && !motionAlive() ? 300 : 2000), training.load(gunView)]);
   if (e !== epoch) { training.pose.stop(); return; }
   // センサーが使えないスマホでは、カメラ映像から向きを逆算する。パソコンではマウスで見回す
   if (!moving && matchMedia('(pointer: coarse)').matches) training.pose.useCamera();
@@ -211,14 +209,14 @@ let drillAt = 0, groanAt = 0;
 function tickDrill(now) {
   const dt = Math.min(0.1, Math.max(0, (now - drillAt) / 1000)), d = training.drill, { videoWidth: vw, videoHeight: vh } = $('cam'); drillAt = now;
   const W = innerWidth, H = innerHeight, side = vw ? Math.min(vw, vh) * Math.max(W / vw, H / vh) : Math.min(W, H);
-  const focal = 1.34 * side * vision.zoom, fov = (Math.atan(H / 2 / focal) * 360) / Math.PI, half = Math.atan(W / 2 / focal);
+  const focal = training.pose.focal * side * vision.zoom, fov = (Math.atan(H / 2 / focal) * 360) / Math.PI, half = Math.atan(W / 2 / focal);
   const events = training.frame(dt, { running: S.phase === 'fight', centering: S.phase === 'countdown', fov, aspect: W / H, video: $('cam') });
   for (const e of events) {
     if (e.type === 'pop') sfx.tick();
     if (e.type === 'spawn') sfx.groan(Math.sin(e.angle - training.pose.yaw));
     if (e.type === 'wave' && S.phase === 'fight') { const text = `ウェーブ${e.wave}`; banner(text, e.wave === 1 ? 'ゾンビが床から出てくる。その場で回って撃つ' : ''); later(() => { if ($('banner').children[0].textContent === text) banner(); }, 1800); }
     if (e.type === 'clear') { banner(`ウェーブ${e.wave} クリア`, `+${e.bonus}点 ・ HP回復`); sfx.loot(); haptic('loot'); }
-    if (e.type === 'bite') { sfx.hurt(); haptic(d.hp ? 'hurt' : 'down'); shake([$('cam'), $('gun')], d.hp ? 11 : 18, d.hp ? 260 : 480); const el = $('hurt'); el.className = ''; void el.offsetWidth; el.className = 'show'; }
+    if (e.type === 'bite') { sfx.hurt(); haptic(d.hp ? 'hurt' : 'down'); shake([$('cam'), $('view'), $('gun')], d.hp ? 11 : 18, d.hp ? 260 : 480); const el = $('hurt'); el.className = ''; void el.offsetWidth; el.className = 'show'; }
     if (e.type === 'end') { S.phase = 'result'; S.firing = false; setAim(false); banner(d.kind === 'range' ? '終了' : 'やられた', `${Math.round(d.score).toLocaleString('ja-JP')}点`); (d.kind === 'range' ? sfx.win : sfx.lose)(); haptic(d.kind === 'range' ? 'win' : 'lose'); later(leaveDrill, 2200); }
   }
   if (d.kind === 'zombie') {
@@ -641,7 +639,7 @@ function setAim(on) {
   S.aiming = on;
   const w = S.drill === 'range' ? { zoom: 2 } : WEAPONS[S.weapon]; // エイム練習は、どの銃でも同じ条件
   vision.zoom = on ? w.zoom : 1;
-  $('cam').style.transform = on ? `scale(${w.zoom})` : '';
+  $('cam').style.transform = $('view').style.transform = on ? `scale(${w.zoom})` : ''; training.backdrop.zoom = vision.zoom;
   document.body.classList.toggle('scoped', on && !!w.scope);
   $('aim').classList.toggle('on', on);
 }
@@ -675,7 +673,7 @@ function shoot(now) {
   if (S.ammo[S.weapon] === 0) { S.firing = false; S.burstLeft = 0; sfx.empty(); reload(); return; }
   S.nextShot = now + (w.burst && !S.burstLeft ? w.rest : w.interval) * pace();
   S.ammo[S.weapon]--;
-  sfx[w.sound](); gunView.fire(); haptic(w.sound); if (!w.auto && !w.burst) shake([$('cam')], w.body >= 40 ? 5 : 2, 160);
+  sfx[w.sound](); gunView.fire(); haptic(w.sound); if (!w.auto && !w.burst) shake([$('cam'), $('view')], w.body >= 40 ? 5 : 2, 160);
   $('cross').animate([{ transform: 'scale(1.7)' }, { transform: 'none' }], 130);
   if (S.drill) drillShot();
   const target = S.drill ? null : acquire();
@@ -769,7 +767,7 @@ function takeHit(m) {
   const armored = S.armor > 0;
   ({ hp: S.hp, armor: S.armor } = applyDamage(S.hp, S.armor, dmg));
   toHost({ t: 'hp', to: m.from, hp: S.hp, dmg, armored, zone: m.zone === 'head' ? 'head' : 'body' });
-  sfx.hurt(); haptic(S.hp ? 'hurt' : 'down'); shake([$('cam'), $('gun')], S.hp ? 9 : 18, S.hp ? 240 : 480);
+  sfx.hurt(); haptic(S.hp ? 'hurt' : 'down'); shake([$('cam'), $('view'), $('gun')], S.hp ? 9 : 18, S.hp ? 240 : 480);
   const el = $('hurt'); el.className = ''; void el.offsetWidth; el.className = 'show';
   renderHud();
   if (S.hp === 0) {
@@ -907,7 +905,7 @@ function loop() {
 
   if (S.drill) {
     $('cross').classList.toggle('lock', S.phase === 'fight' && training.aimed(S.weapon));
-    gunView.render(S.aiming, S.firing && canAct() && S.ammo[S.weapon] > 0);
+    gunView.render(S.aiming, S.firing && canAct() && S.ammo[S.weapon] > 0, S.drill && training.pose.fresh); training.pose.fresh = false;
     return;
   }
   recognize();
@@ -915,7 +913,7 @@ function loop() {
   $('cross').classList.toggle('lock', !!target?.enemy);
   const shown = target?.box ?? vision.fresh().reduce((a, b) => (!a || b.score > a.score ? b : a), null);
   drawBrackets(shown, !!target?.enemy, target?.label ?? '');
-  gunView.render(S.aiming, S.firing && canAct() && S.ammo[S.weapon] > 0);
+  gunView.render(S.aiming, S.firing && canAct() && S.ammo[S.weapon] > 0, S.drill && training.pose.fresh); training.pose.fresh = false;
 }
 
 /* ---------- 操作 ---------- */
@@ -936,7 +934,7 @@ document.addEventListener('visibilitychange', () => {
   if (!S.role) return;
   voice.revive().catch(() => {});
   unlockAudio(); keepAwake(); // 電話などから戻ると、音もカメラも止まっていることがある
-  vision.openCamera().then(() => $('cam').play()).catch((e) => { if (!$('lobby').hidden) message(e.message); });
+  vision.openCamera(prefs.camera).then(() => $('cam').play()).catch((e) => { if (!$('lobby').hidden) message(e.message); });
 });
 openHome();
 setupInstall();

@@ -1,7 +1,7 @@
 // スマホ同士を直接つなぐ(WebRTC)。部屋を作った人が中継役になる星形の接続。
 // 接続相手を探すところだけPeerJSの公開サーバーを使う。
 /* global Peer */
-const PREFIX = 'arsabage-v2-';
+const PREFIX = 'arsabage-v3-';
 
 function options() {
   // 開発用: ?broker=9000 で手元のPeerServerを使う(localhost限定)

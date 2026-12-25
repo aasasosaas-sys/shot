@@ -1,6 +1,6 @@
 // 「アプリとして追加」。ブラウザの確認画面を出せるときは出し、出せないときは機種に合った手順を示す。
 const button = document.getElementById('install'), help = document.getElementById('installHelp');
-const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+import { standalone } from './browser.js';
 
 /** 手順の文章。uaはブラウザの種類を表す文字列。 */
 export function installGuide(ua, touchMac = false) {

@@ -21,18 +21,22 @@ export class StepCounter {
   }
 }
 
+const listeners = [];
+function listen(type, fn) { const add = () => { removeEventListener(type, fn); addEventListener(type, fn); }; listeners.push(add); add(); }
 /** iPhoneでは許可のダイアログが要るので、必ずボタン操作の中から同期的に呼ぶ。 */
 export async function requestMotion() {
   // 2つとも、待たずに続けて呼ぶ(待つとボタン操作の扱いが切れる)
   const ask = [window.DeviceMotionEvent, window.DeviceOrientationEvent].map((E) => E?.requestPermission?.());
   const got = await Promise.allSettled(ask); // 拒否されたら、宝箱は時間式、見分け方は服装だけになる
-  return !got.some((r) => r.status === 'rejected' || r.value === 'denied');
+  const ok = !got.some((r) => r.status === 'rejected' || r.value === 'denied');
+  if (ok) for (const add of listeners) add(); // 許可の前に登録した分には値が届かないブラウザがあるので、登録し直す
+  return ok;
 }
 
 /** 背面カメラの向きを記録する。検出は少し遅れて届くので、撮影した瞬間の向きを取り出せるようにする。 */
 export function watchYaw() {
   const log = [];
-  addEventListener('deviceorientation', (e) => {
+  listen('deviceorientation', (e) => {
     if (e.alpha === null || e.beta === null || e.gamma === null) return;
     log.push([performance.now(), cameraYaw(e.alpha, e.beta, e.gamma)]);
     if (log.length > 120) log.shift();
@@ -46,7 +50,7 @@ export function watchYaw() {
 export function watchSteps(onStep) {
   const counter = new StepCounter();
   const state = { alive: false };
-  addEventListener('devicemotion', (e) => {
+  listen('devicemotion', (e) => {
     const a = e.accelerationIncludingGravity;
     if (!a || a.x === null) return;
     state.alive = true;

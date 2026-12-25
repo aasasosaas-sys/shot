@@ -1,5 +1,5 @@
 // 端末の向きと横移動を推定し、カメラの目の位置と視線を求める。
-import { CameraTurn, transpose, tidy } from './flow.js';
+import { CameraTurn, transpose, tidy, multiply, rotation, vectorOf } from './flow.js';
 import { Sync, FOCAL } from './sync.js';
 const D = Math.PI / 180;
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -56,7 +56,7 @@ function shiftOf(a, b, around) {
   return c - REACH + k + Math.max(-0.5, Math.min(0.5, fine));
 }
 
-const SOURCES = ['deviceorientation', 'deviceorientationabsolute'], KEY = 'arsabage.sync', HOLD = 1000;
+const SOURCES = ['deviceorientation', 'deviceorientationabsolute'], KEY = 'arsabage.sync', HOLD = 2000;
 const saved = (() => { try { return JSON.parse(localStorage.getItem(KEY)) ?? {}; } catch { return {}; } })();
 export class Pose {
   right = [1, 0, 0]; up = [0, 1, 0]; back = [0, 0, 1]; x = 0;
@@ -88,6 +88,14 @@ export class Pose {
   get moves() { return this.sensed || this.camera; }
   /** 向きセンサーが動いているか。 */
   get sensed() { return this.#log.length > 0; }
+  /** 画面に出ているコマの時刻。分からなければ、いま。 */
+  get shown() { const now = performance.now(); return this.#shown === null || now - this.#shown > 400 ? now : this.#shown; }
+  /** そのコマが撮られた瞬間の向き(正面合わせをする前の値)。センサーがなければnull。 */
+  shotAt(shown) { return this.sensed ? this.#at(shown - this.#lag) ?? this.#log[0].m : null; }
+  /** いま画面に出している向き(正面合わせをする前の値)と、映像より先回りした分[縦, 横, 傾き]。 */
+  view = null; lead = [0, 0, 0];
+  /** 映像を先回りさせてよいか。遅れを測れていない端末では、かえってずれるので使わない。 */
+  get leads() { return this.sensed && this.sync.trusted && this.#shown !== null && performance.now() - this.#shown < 400; }
   get forward() { return this.back.map((v) => -v); }
   get yaw() { return headingOf(this.back); }
   /** カメラの焦点距離(映像の短い辺に対する割合)。 */
@@ -128,9 +136,15 @@ export class Pose {
   /** いま向いている方向と立ち位置を、正面・中央にする。 */
   recenter() { if (this.sensed) this.#zero = headingOf(this.#sensor().map((r) => r[2])); this.#hand = { yaw: 0, pitch: 0 }; this.turn.reset(); this.side.reset(); this.x = 0; this.#fresh = true; }
   drag(dx, dy) { this.#hand.yaw = wrap(this.#hand.yaw - dx); this.#hand.pitch = Math.max(-1.2, Math.min(1.2, this.#hand.pitch + dy)); }
-  update(dt) {
+  /** limit: 先回りする量を、余っている映像の範囲に収める関数。渡さなければ映像に合わせる。 */
+  update(dt, limit = null) {
     let to; const ease = 1 - Math.exp(-dt * 2); this.#lag += (this.sync.lag - this.#lag) * ease; this.#focal += (this.sync.focal - this.#focal) * ease; // 測った値へ、見た目が跳ねないように寄せる
-    if (this.sensed) { const [right, up, back] = transpose(this.#sensor()).map((v) => spin(v, this.#zero)); to = { right, up, back }; }
+    this.view = null; this.lead = [0, 0, 0];
+    if (this.sensed) {
+      const shot = this.view = this.#sensor(); this.frameYaw = headingOf(shot.map((r) => r[2]));
+      if (limit && this.leads) { this.lead = limit(vectorOf(multiply(transpose(shot), this.#log.at(-1).m))); this.view = tidy(multiply(shot, rotation(this.lead))); }
+      const [right, up, back] = transpose(this.view).map((v) => spin(v, this.#zero)); to = { right, up, back };
+    }
     else if (this.camera) { const [right, up, back] = transpose(this.turn.pose); to = { right, up, back }; }
     else {
       const { yaw, pitch } = this.#hand, f = [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)], right = [Math.cos(yaw), 0, Math.sin(yaw)], back = f.map((v) => -v);
@@ -166,6 +180,6 @@ export class Pose {
     this.ctx.drawImage(video, 0, 0, COLS, H);
     const d = this.ctx.getImageData(0, 0, COLS, H).data, rows = H / BANDS;
     const bands = Array.from({ length: BANDS }, (_, b) => { const v = new Float32Array(COLS); for (let y = b * rows; y < (b + 1) * rows; y++) for (let x = 0; x < COLS; x++) { const i = (y * COLS + x) * 4; v[x] += (d[i] * 0.3 + d[i + 1] * 0.6 + d[i + 2] * 0.1) / rows; } return v; });
-    this.side.push(bands, this.yaw, (this.#focal * Math.min(video.videoWidth, video.videoHeight) * COLS) / video.videoWidth);
+    this.side.push(bands, this.frameYaw, (this.#focal * Math.min(video.videoWidth, video.videoHeight) * COLS) / video.videoWidth);
   }
 }

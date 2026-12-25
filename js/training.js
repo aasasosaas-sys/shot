@@ -4,6 +4,8 @@ import { Pose } from './pose.js';
 import { sfx } from './audio.js';
 import { haptic } from './haptics.js';
 import { prefs } from './prefs.js';
+import { ahead } from './track.js';
+import { apply, transpose, rotation } from './flow.js';
 
 const $ = (id) => document.getElementById(id), KEY = 'arsabage.best';
 const best = cleanBest((() => { try { return localStorage.getItem(KEY); } catch { return null; } })());
@@ -26,7 +28,7 @@ const ORB = ['#ff5a1f', '#ffb08a', '#ff3a00'];
  * 同じコマの映像と3Dが必ず一緒に出るよう、届いたコマを自分で描く。
  */
 class Backdrop {
-  zoom = 1; #last = 0; #canvas = $('view'); #ctx = null;
+  zoom = 1; grow = 1; #css = ''; #last = 0; #canvas = $('view'); #ctx = null;
   draw(video, now) {
     if (now - this.#last < (prefs.quality === 'low' ? 25 : 12)) return null;
     this.#last = now; const c = this.#canvas, { videoWidth: vw, videoHeight: vh } = video;
@@ -36,7 +38,28 @@ class Backdrop {
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
     this.#ctx.drawImage(video, 0, 0, w, h); c.hidden = false; return c;
   }
-  hide() { this.#canvas.hidden = true; this.zoom = 1; }
+  /** いま表示しているキャンバス。使っていなければnull。 */
+  get image() { return this.#canvas.hidden || !this.#canvas.width ? null : this.#canvas; }
+  get wanted() { return prefs.warp && prefs.quality !== 'low'; }
+  /**
+   * 向きを進める。届いた映像を、いまのスマホの向きまで先回りしてずらすことで、振ったときの遅れを見えなくする。
+   * 端に隙間が出ないよう、少しだけ拡大しておき、その範囲で動かす。
+   */
+  steer(pose, video, dt) {
+    const { videoWidth: vw, videoHeight: vh } = video, W = innerWidth, H = innerHeight, on = this.wanted && !this.#canvas.hidden && pose.leads && vw > 0, grow = this.grow;
+    if (!on) pose.update(dt);
+    else {
+      const k = Math.max(W / vw, H / vh) * this.zoom * grow, focal = pose.focal * Math.min(vw, vh) * k;
+      pose.update(dt, (v) => ahead(v, focal, [(vw * k - W) / 2, (vh * k - H) / 2], [W, H]));
+      const [x, y, z] = apply(transpose(rotation(pose.lead)), [0, 0, -1]);
+      this.#css = `translate(${((-x / z) * focal).toFixed(2)}px,${((y / z) * focal).toFixed(2)}px) rotate(${pose.lead[2].toFixed(5)}rad) scale(${(this.zoom * grow).toFixed(4)})`;
+    }
+    if (!on) this.#css = `scale(${(this.zoom * grow).toFixed(4)})`;
+    this.grow = this.#canvas.hidden ? 1 : grow + ((on ? 1.1 : 1) - grow) * (1 - Math.exp(-dt * 3));
+  }
+  /** 3Dを描いた直後に呼び、映像も同じ瞬間の位置へ動かす。 */
+  place() { if (this.#canvas.style.transform !== this.#css) this.#canvas.style.transform = this.#css; }
+  hide() { this.#canvas.hidden = true; this.grow = 1; }
 }
 export class Training {
   backdrop = new Backdrop();
@@ -66,7 +89,7 @@ export class Training {
     if (centering) pose.recenter();
     if (video.videoWidth) pose.follow(video);
     pose.see(video);
-    pose.update(dt);
+    this.backdrop.steer(pose, video, dt);
     if (drill.aim === 'cover' && !centering) pose.watch(video, performance.now());
     if (running) drill.update(dt, this.eye, pose.forward);
     this.view.scene.environment = this.gun.scene.environment; // 描画が失われて復帰すると、作り直されている

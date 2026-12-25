@@ -4,6 +4,9 @@ import { setThumbnail } from './thumbs.js';
 import { Net } from './net.js';
 import { setupInstall } from './install.js';
 import { sfx, unlockAudio } from './audio.js';
+import { Voice } from './voice.js';
+import { haptic, shake } from './haptics.js';
+import { applyLayout, startEditing, stopEditing, isEditing } from './settings.js';
 import { STEP_METERS, requestMotion, watchSteps, watchYaw } from './steps.js';
 import { compare, zoneWeights, lookalikes, averageSignature, cleanSignature } from './identity.js';
 import { Locator, sight, wrap } from './locate.js';
@@ -17,6 +20,7 @@ const store = { get: (k) => { try { return localStorage.getItem(`arsabage.${k}`)
 
 const vision = new Vision($('cam'));
 const net = new Net();
+const voice = new Voice(net);
 let gunView = null;
 let wakeLock = null;
 let timers = [];
@@ -35,7 +39,7 @@ const me = () => player(S.myId);
 const inMatch = () => ['lineup', 'countdown', 'fight', 'result'].includes(S.phase);
 const newPlayer = (id, name, ready = false) => {
   const count = (team) => S.players.filter((p) => p.team === team).length;
-  return { id, name, ready, team: count('red') > count('blue') ? 'blue' : 'red', sigs: [], sensor: false, alive: true, weapon: 'rifle', skin: 'standard' };
+  return { id, name, ready, team: count('red') > count('blue') ? 'blue' : 'red', sigs: [], sensor: false, voice: '', alive: true, weapon: 'rifle', skin: 'standard' };
 };
 /** 部屋で見せる自分の武器。 */
 const showcase = () => ({ weapon: loadout()[0], skin: skinOf(loadout()[0]) });
@@ -59,17 +63,21 @@ addEventListener('hashchange', () => { // 開いたまま別の招待リンク�
 
 const message = (t = '') => { $('message').textContent = t; };
 function show(id) {
+  stopEditing();
   $('menu').hidden = id === null;
   $('home').hidden = id !== 'home';
   $('lobby').hidden = id !== 'lobby';
   $('armory').hidden = id !== 'armory';
-  $('back').hidden = id !== 'armory';
+  $('settings').hidden = id !== 'settings';
+  $('back').hidden = id !== 'armory' && id !== 'settings';
+  $('gear').hidden = id === 'settings';
   $('menu').dataset.view = id ?? '';
   if (id !== 'home' && id !== 'armory') closeStage();
   const live = id === null;
   $('hud').hidden = !live; $('scan').hidden = $('lineup').hidden = true; $('brackets').hidden = true;
   document.body.classList.toggle('live', live);
   document.documentElement.classList.toggle('playing', live);
+  if (live) applyLayout();
 }
 
 /** カメラ・音・全画面の準備。必ずボタン操作の中から呼ぶ。 */
@@ -119,8 +127,17 @@ function loadModel() {
 const toArmory = (slot, tab) => { message(); show('armory'); openArmory(slot, tab); scrollTo(0, 0); };
 $('toArmory').onclick = () => toArmory(0);
 $('toArmory').addEventListener('open', (e) => toArmory(e.detail));
-$('toGacha').onclick = () => { if ($('lobby').hidden) toArmory(0, 'gacha'); };
-$('back').onclick = () => { show('home'); openHome(); };
+$('toGacha').onclick = () => { if (!S.role) toArmory(0, 'gacha'); };
+const goBack = () => { message(); if (S.role) { show('lobby'); renderLobby(); } else { show('home'); openHome(); } };
+$('back').onclick = goBack;
+const toSettings = () => { message(); show('settings'); scrollTo(0, 0); };
+$('gear').onclick = toSettings;
+$('editLayout').onclick = () => {
+  show(null); renderChest();
+  $('swapName').textContent = WEAPONS[loadout()[1]].name; setThumbnail($('swapImg'), loadout()[1], skinOf(loadout()[1])); $('swap').dataset.face = '';
+  $('mic').hidden = false; $('armor').hidden = true; $('ammo').children[0].textContent = WEAPONS[loadout()[0]].name;
+  startEditing(toSettings);
+};
 $('create').onclick = () => guarded($('create'), async (e) => {
   await prepare();
   if (e !== epoch) return;
@@ -182,18 +199,20 @@ function renderLobby() {
   if (S.phase === 'lobby') $('lobbyTitle').textContent = S.players.length < 2 ? '参加を待っています' : `${S.players.length}人が参加中`;
   $('players').replaceChildren(...S.players.map((p) => playerRow(p, host, many)));
   if (S.players.length < 2) { const li = document.createElement('li'); li.className = 'empty'; li.textContent = 'ここに参加者が並びます'; $('players').append(li); }
+  renderVoice();
   $('start').disabled = !host || !!blocker;
   $('start').textContent = blocker ?? (host ? (S.phase === 'over' ? 'もう一度対戦する' : '対戦開始') : '部屋を作った人の開始を待っています');
 }
 function playerRow(p, host, many) {
   const li = document.createElement('li'), acts = document.createElement('div'), add = (tag, text, cls = '', to = li) => { const x = document.createElement(tag); x.textContent = text; x.className = cls; to.append(x); return x; };
-  li.className = S.mode === 'team' ? p.team : '';
+  li.className = S.mode === 'team' ? p.team : ''; li.dataset.id = p.id;
   setThumbnail(add('img', ''), p.weapon, p.skin);
   add('b', p.name + (p.id === S.myId ? '(自分)' : ''));
   add('span', WEAPONS[p.weapon].name);
   if (S.phase === 'over') add('span', `${S.score[sideOf(p, S.mode)] ?? 0}本`);
   else if (!p.ready) add('span', '人物検出を読み込み中…', 'wait');
   else add('span', !many ? '準備OK' : p.sigs.length ? '準備OK ・ 服を登録済み' : '準備OK ・ 服は未登録');
+  add('span', '', 'voice');
   if (many && p.id !== S.myId) {
     const b = add('button', p.sigs.length ? '服を追加' : '服を登録', '', acts);
     b.disabled = !S.myReady; b.onclick = () => startScan(p.id);
@@ -216,6 +235,51 @@ $('share').onclick = async () => {
 $('leave').onclick = () => backHome();
 for (const r of document.querySelectorAll('[name=mode]')) r.onchange = () => { S.mode = r.value; syncRoom(); };
 $('start').onclick = () => { goFullscreen(); startMatch(); };
+
+/* ---------- ボイスチャット ---------- */
+const TALK = 'M12 15a3.5 3.5 0 0 0 3.5-3.5v-5a3.5 3.5 0 0 0-7 0v5A3.5 3.5 0 0 0 12 15Zm6.5-3.5a6.5 6.5 0 0 1-13 0M12 18v3.5';
+$('mic').innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${TALK}"/><path class="off" d="M4 3l16 18"/></svg>`;
+let voiceBusy = false, toldAt = 0;
+async function joinVoice() {
+  if (voiceBusy || !S.role || S.role === 'solo') return;
+  voiceBusy = true; unlockAudio(); renderVoice();
+  try {
+    if (await voice.start()) { toHost({ t: 'voice', on: true }); toldAt = performance.now(); if (voice.listenOnly) voiceNote('マイクが使えないので、聞くだけで参加しました。話すには、ブラウザの設定でマイクを許可して入り直してください。'); }
+  } catch (e) { voiceNote(e.message); }
+  voiceBusy = false; tickVoice();
+}
+function leaveVoice() { voice.stop(); toHost({ t: 'voice', on: false }); renderVoice(); }
+const voiceNote = (text) => { if ($('hud').hidden) message(text); else { banner('', text); later(() => { if ($('banner').children[1].textContent === text) banner(); }, 3500); } };
+const toggleMic = () => { if (!voice.on) { joinVoice(); return; } if (voice.listenOnly) { voiceNote('マイクが許可されていないので、聞くだけになっています。'); return; } voice.muted = !voice.muted; haptic('tap'); tickVoice(); };
+$('mic').onclick = toggleMic; $('voiceMic').onclick = toggleMic;
+$('voiceJoin').onclick = () => (voice.on ? leaveVoice() : joinVoice());
+let talking = [];
+/** 名簿に合わせて音声をつなぎ、話している人を調べる。 */
+function tickVoice() {
+  if (voice.on && me()) {
+    if (!me().voice && performance.now() - toldAt > 2000) { toHost({ t: 'voice', on: true }); toldAt = performance.now(); }
+    // チーム戦の間は、作戦が筒抜けにならないよう味方にだけ届ける
+    const secret = inMatch() && S.mode === 'team';
+    voice.sync(others().filter((p) => p.voice).map((p) => ({ id: p.id, peer: p.voice, heard: !secret || p.team === me().team })));
+    const now = voice.speaking(); talking = others().filter((p) => p.voice && now.includes(p.voice)).map((p) => p.id);
+  } else talking = [];
+  renderVoice();
+}
+setInterval(tickVoice, 400);
+function renderVoice() {
+  const live = voice.on && !voice.muted && !voice.listenOnly, set = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+  if (!isEditing()) $('mic').hidden = S.role === 'solo'; $('mic').className = voice.on ? (live ? 'on' : 'muted') : '';
+  $('mic').setAttribute('aria-label', !voice.on ? 'ボイスチャットに参加' : live ? 'マイクを切る' : 'マイクを入れる');
+  set($('talking'), talking.map((id) => player(id)?.name).filter(Boolean).join('、'));
+  set($('voiceJoin'), voiceBusy ? '準備中…' : voice.on ? 'ボイスを抜ける' : 'ボイスチャットに参加'); $('voiceJoin').disabled = voiceBusy;
+  $('voiceMic').hidden = !voice.on || voice.listenOnly; set($('voiceMic'), live ? 'マイクを切る' : 'マイクを入れる'); $('voiceMic').setAttribute('aria-pressed', live);
+  for (const li of $('players').children) {
+    const p = player(li.dataset.id), el = li.querySelector('.voice');
+    if (!p || !el) continue;
+    li.classList.toggle('talk', talking.includes(p.id));
+    set(el, !p.voice ? '' : p.id === S.myId ? (live ? 'ボイス参加中' : 'ボイス参加中(マイク切)') : !voice.on ? 'ボイス参加中' : talking.includes(p.id) ? '話しています' : voice.connected(p.voice) ? 'ボイス接続中' : 'ボイスをつないでいます…');
+  }
+}
 
 /* ---------- 服の登録 ---------- */
 let scanSamples = null;
@@ -257,6 +321,7 @@ function tickScan() {
 function backHome() {
   epoch++;
   clearTimers();
+  voice.stop(); renderVoice();
   net.close();
   vision.stop(); if (!starting) vision.closeCamera();
   S.role = null; S.phase = 'menu';
@@ -279,7 +344,7 @@ function applyRoom(m) {
   if (!Array.isArray(m.players)) return;
   S.mode = m.mode === 'team' ? 'team' : 'ffa';
   S.players = m.players.slice(0, MAX_PLAYERS).map((p) => ({
-    id: String(p.id), name: cleanName(p.name), ready: p.ready === true, sensor: p.sensor === true, ...cleanShowcase(p), team: p.team === 'blue' ? 'blue' : 'red', alive: p.alive !== false,
+    id: String(p.id), name: cleanName(p.name), ready: p.ready === true, sensor: p.sensor === true, voice: typeof p.voice === 'string' ? p.voice.slice(0, 80) : '', ...cleanShowcase(p), team: p.team === 'blue' ? 'blue' : 'red', alive: p.alive !== false,
     sigs: (Array.isArray(p.sigs) ? p.sigs : []).slice(0, 4).map(cleanSignature).filter(Boolean),
   }));
 }
@@ -338,6 +403,11 @@ function hostReceive(from, m) {
     }
     case 'hp': if (player(m.to)) deliver(m.to, { t: 'hp', from, hp: m.hp, dmg: m.dmg, armored: m.armored, zone: m.zone }); break;
     case 'down': recordDown(from, m.by); break;
+    case 'voice': {
+      const p = player(from), id = m.on === true ? (from === S.myId ? net.peer?.id ?? '' : net.peerOf(from)) : '';
+      if (p && p.voice !== id) { p.voice = id; syncRoom(); }
+      break;
+    }
     case 'aligned': aligned.add(from); checkAligned(); break;
     case 'pose': {
       const pose = { ...m, from };
@@ -417,8 +487,8 @@ function startCountdown() {
   if (S.phase !== 'lineup') return;
   $('lineup').hidden = true; S.phase = 'countdown';
   const ms = S.players.length > 2 ? COUNTDOWN_MS * 2 : COUNTDOWN_MS, n = ms / 1000, team = S.mode === 'team' ? `あなたは${TEAMS[me().team]}` : `${S.target}本先取`;
-  for (let i = 0; i < n; i++) later(() => { banner(String(n - i), `ラウンド${S.round} ・ ${team} ・ 相手から離れて`); sfx.tick(); }, i * 1000);
-  later(() => { S.phase = 'fight'; banner('GO'); sfx.go(); later(() => { if (S.hp > 0) banner(); }, 700); }, ms);
+  for (let i = 0; i < n; i++) later(() => { banner(String(n - i), `ラウンド${S.round} ・ ${team} ・ 相手から離れて`); sfx.tick(); haptic('tick'); }, i * 1000);
+  later(() => { S.phase = 'fight'; banner('GO'); sfx.go(); haptic('go'); later(() => { if (S.hp > 0) banner(); }, 700); }, ms);
 }
 function recordDown(id, by) {
   const p = player(id);
@@ -431,7 +501,7 @@ function onKill({ id, by }) {
   if (!p) return;
   p.alive = false;
   addFeed(`${player(by)?.name ?? '?'} ▶ ${p.name}`);
-  if (by === S.myId && id !== S.myId) { sfx.head(); earn(REWARD.kill); }
+  if (by === S.myId && id !== S.myId) { sfx.head(); haptic('kill'); earn(REWARD.kill); }
   if (id === S.myId && S.players.length > 2) banner('倒された', '勝負がつくまで観戦');
   renderHud();
 }
@@ -455,7 +525,7 @@ function showResult(m) {
   const table = sides.slice(0, 4).map((x) => `${sideName(x)} ${S.score[x] ?? 0}`).join(' ・ ');
   if (m.winner === null) banner('相打ち', table);
   else banner(m.matchOver ? (won ? '勝利' : '敗北') : won ? '1本取った' : `${sideName(m.winner)}が1本`, table);
-  if (m.winner !== null) (won ? sfx.win : sfx.lose)();
+  if (m.winner !== null) { (won ? sfx.win : sfx.lose)(); haptic(won ? 'win' : 'lose'); }
   if (m.matchOver) earn(REWARD.match + (won ? REWARD.win : 0));
   if (m.matchOver) later(() => {
     S.phase = 'over'; vision.stop(); show('lobby');
@@ -503,7 +573,7 @@ function reload() {
 function swapWeapon() {
   if (S.opening || !['fight', 'countdown'].includes(S.phase)) return;
   const ids = S.special ? [...S.slots, S.special] : S.slots;
-  equip(ids[(ids.indexOf(S.weapon) + 1) % ids.length]);
+  equip(ids[(ids.indexOf(S.weapon) + 1) % ids.length]); haptic('tap');
 }
 function equip(id) {
   S.weapon = id;
@@ -519,7 +589,7 @@ function shoot(now) {
   if (S.ammo[S.weapon] === 0) { S.firing = false; S.burstLeft = 0; sfx.empty(); reload(); return; }
   S.nextShot = now + (w.burst && !S.burstLeft ? w.rest : w.interval) * pace();
   S.ammo[S.weapon]--;
-  sfx[w.sound](); gunView.fire(); navigator.vibrate?.(w.auto ? 15 : 45);
+  sfx[w.sound](); gunView.fire(); haptic(w.sound); if (!w.auto && !w.burst) shake([$('cam')], w.body >= 40 ? 5 : 2, 160);
   $('cross').animate([{ transform: 'scale(1.7)' }, { transform: 'none' }], 130);
   const target = acquire();
   if (target?.enemy) {
@@ -587,12 +657,12 @@ function practiceHit(m) {
   if (S.foeHp <= 0) return;
   const dmg = damageFor(m.weapon, m.zone, m.size, m.boost), hp = Math.max(0, S.foeHp - dmg);
   onFoeHp({ hp, zone: m.zone, dmg });
-  if (hp === 0) { S.score.p0 = (S.score.p0 ?? 0) + 1; earn(REWARD.practiceKill); banner('撃破'); renderHud(); later(() => { S.foeHp = MAX_HP; banner(); }, 1200); }
+  if (hp === 0) { S.score.p0 = (S.score.p0 ?? 0) + 1; earn(REWARD.practiceKill); haptic('kill'); banner('撃破'); renderHud(); later(() => { S.foeHp = MAX_HP; banner(); }, 1200); }
 }
 function onFoeHp(m) {
   S.foeHp = Math.min(MAX_HP, Math.max(0, Number(m.hp) || 0));
   const el = $('marker'); el.className = m.zone === 'head' ? 'head' : ''; void el.offsetWidth; el.classList.add('show');
-  (m.zone === 'head' ? sfx.head : sfx.hit)();
+  (m.zone === 'head' ? sfx.head : sfx.hit)(); haptic(m.zone === 'head' ? 'head' : 'hit');
   showDamage(m);
 }
 /** 与えたダメージを照準のそばに浮かべる。 */
@@ -612,7 +682,7 @@ function takeHit(m) {
   const armored = S.armor > 0;
   ({ hp: S.hp, armor: S.armor } = applyDamage(S.hp, S.armor, dmg));
   toHost({ t: 'hp', to: m.from, hp: S.hp, dmg, armored, zone: m.zone === 'head' ? 'head' : 'body' });
-  sfx.hurt(); navigator.vibrate?.(S.hp ? 90 : [200, 80, 300]);
+  sfx.hurt(); haptic(S.hp ? 'hurt' : 'down'); shake([$('cam'), $('gun')], S.hp ? 9 : 18, S.hp ? 240 : 480);
   const el = $('hurt'); el.className = ''; void el.offsetWidth; el.className = 'show';
   renderHud();
   if (S.hp === 0) {
@@ -633,7 +703,7 @@ function addProgress(p) {
   S.progress += p;
   if (S.progress >= 1 - 1e-9) {
     S.progress = S.chests + 1 >= CHEST_MAX ? 0 : Math.max(0, S.progress - 1);
-    S.chests++; earn(REWARD.chest); sfx.chest(); navigator.vibrate?.([30, 50, 30]);
+    S.chests++; earn(REWARD.chest); sfx.chest(); haptic('chest');
   }
   renderChest();
 }
@@ -641,7 +711,7 @@ function openChest() {
   if (!canAct() || !S.chests || S.opening) return;
   S.chests--; S.opening = performance.now() + CHEST_OPEN_MS;
   S.firing = false; S.burstLeft = 0; S.reloading = 0; setAim(false);
-  sfx.open(); gunView.openChest(CHEST_OPEN_MS); renderChest(); renderHud();
+  sfx.open(); haptic('open'); gunView.openChest(CHEST_OPEN_MS); renderChest(); renderHud();
 }
 /** 開ける途中で倒れたり勝負がついたりしたら、宝箱は手元に戻る。 */
 function cancelOpening() {
@@ -664,7 +734,7 @@ function applyLoot(id) {
   renderHud();
 }
 function announceLoot(name, note) {
-  sfx.loot(); banner(name, note);
+  sfx.loot(); haptic('loot'); banner(name, note);
   later(() => { if (S.phase === 'fight' && $('banner').children[0].textContent === name) banner(); }, 1800);
 }
 function tickChest(now) {
@@ -734,7 +804,7 @@ function loop() {
   requestAnimationFrame(loop); // 先に予約する。途中で失敗しても画面が固まらない
   if (S.phase === 'scan') { tickScan(); return; }
   const now = performance.now();
-  if (S.reloading && now >= S.reloading) { S.reloading = 0; S.ammo[S.weapon] = WEAPONS[S.weapon].mag; renderHud(); }
+  if (S.reloading && now >= S.reloading) { S.reloading = 0; S.ammo[S.weapon] = WEAPONS[S.weapon].mag; haptic('reload'); renderHud(); }
   tickChest(now);
   // 撃てない間に押した単発は、少しだけ待って撃つ。あとから勝手に撃たない
   if (S.firing && !S.burstLeft && (S.released || !WEAPONS[S.weapon].auto) && now - S.pressedAt > 250) S.firing = false;
@@ -764,9 +834,10 @@ addEventListener('resize', () => { if (!$('hud').hidden) gunView?.resize(); });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { S.firing = false; S.burstLeft = 0; return; }
   if (!S.role) return;
+  voice.revive().catch(() => {});
   unlockAudio(); keepAwake(); // 電話などから戻ると、音もカメラも止まっていることがある
   vision.openCamera().then(() => $('cam').play()).catch((e) => { if (!$('lobby').hidden) message(e.message); });
 });
 openHome();
 setupInstall();
-if (params.has('debug')) window.__game = { S, vision, net, locator };
+if (params.has('debug')) window.__game = { S, vision, net, locator, voice };

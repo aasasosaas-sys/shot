@@ -3,7 +3,7 @@
   "short_name": "ARサバゲー",
   "description": "スマホのカメラで相手を狙って撃ち合う、2〜8人対戦のARサバゲー。",
   "lang": "ja",
-  "id": "./",
+  "id": "/shot/",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

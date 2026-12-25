@@ -63,6 +63,7 @@ details ul{margin:4px 0;padding-left:1.3em;color:var(--mute)}.check{display:flex
 [data-pane]{display:grid;gap:12px}.row{display:flex;align-items:center;gap:14px;justify-content:space-between}.count{font:600 23px/1 var(--num);white-space:nowrap}
 #slotPick{display:grid;grid-template-columns:1fr 1fr;gap:8px}#slotPick button{padding:6px 12px;text-align:left;line-height:1.35}#slotPick small{display:block;font-weight:500;font-size:11.5px;color:var(--mute)}#menu #slotPick [aria-pressed=true]{background:var(--text);color:var(--ink);border-color:var(--text)}#slotPick [aria-pressed=true] small{color:#4d4b46}
 .pull{display:grid;grid-template-columns:1fr 1fr;gap:8px}#odds{display:flex;gap:16px;font-size:13px}#odds b{font:600 17px/1 var(--num);margin-right:5px}#odds .r-N b{color:var(--N)}#odds .r-R b{color:var(--R)}#odds .r-SR b{color:var(--SR)}#odds .r-SSR b{color:var(--SSR)}
+#installHelp{font-size:13.5px;border-left:3px solid var(--hot);padding-left:12px}#installHelp:empty{display:none}
 #deckNote{color:#ff9168;font-size:13px;font-weight:700}#deckNote:empty{display:none}
 
 /* 部屋 */

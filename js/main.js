@@ -2,6 +2,7 @@ import { LOOT, CHEST_METERS, CHEST_FALLBACK_MS, CHEST_OPEN_MS, CHEST_MAX, EFFECT
 import { Vision } from './vision.js';
 import { gunView as sharedGun, setThumbnail } from './gun.js';
 import { Net } from './net.js';
+import { setupInstall } from './install.js';
 import { sfx, unlockAudio } from './audio.js';
 import { STEP_METERS, requestMotion, watchSteps, watchYaw } from './steps.js';
 import { compare, zoneWeights, lookalikes, averageSignature, cleanSignature } from './identity.js';
@@ -726,4 +727,5 @@ document.addEventListener('visibilitychange', () => {
   if (S.role) { keepAwake(); $('cam').play().catch(() => {}); }
 });
 openHome();
+setupInstall();
 if (params.has('debug')) window.__game = { S, vision, net, locator };

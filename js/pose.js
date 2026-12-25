@@ -1,4 +1,5 @@
 // 端末の向きと横移動を推定し、カメラの目の位置と視線を求める。
+import { CameraTurn, transpose } from './flow.js';
 const D = Math.PI / 180;
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const unit = (v) => { const l = Math.hypot(...v) || 1; return v.map((x) => x / l); };
@@ -54,30 +55,60 @@ function shiftOf(a, b, around) {
   return c - REACH + k + Math.max(-0.5, Math.min(0.5, fine));
 }
 
+const SOURCES = ['deviceorientation', 'deviceorientationabsolute'];
 export class Pose {
   right = [1, 0, 0]; up = [0, 1, 0]; back = [0, 0, 1]; x = 0;
   side = new SideStep(); #raw = null; #zero = 0; #hand = { yaw: 0, pitch: 0 }; #fresh = true; #seen = 0;
-  #listen = (e) => { if (e.alpha !== null && e.beta !== null && e.gamma !== null) this.#raw = screenAxes(e.alpha, e.beta, e.gamma, screen.orientation?.angle ?? window.orientation ?? 0); };
-  start() { this.#raw = null; this.#hand = { yaw: 0, pitch: 0 }; this.#zero = 0; this.x = 0; this.side.reset(); this.#fresh = true; addEventListener('deviceorientation', this.#listen); }
-  stop() { removeEventListener('deviceorientation', this.#listen); }
-  /** 向きセンサーが動いているか。動いていなければ、指でなぞって見回す。 */
+  /** センサーの代わりに、カメラ映像から向きを逆算しているか。 */
+  camera = false; turn = new CameraTurn(); #frame = -1;
+  #relative = false;
+  #listen = (e) => {
+    if (typeof e.alpha !== 'number' || typeof e.beta !== 'number' || typeof e.gamma !== 'number') return;
+    // 方位磁石を使う値は揺れやすいので、ふつうの値が届かない端末でだけ使う
+    if (e.type === 'deviceorientation') this.#relative = true; else if (this.#relative) return;
+    const first = !this.#raw;
+    this.#raw = screenAxes(e.alpha, e.beta, e.gamma, screen.orientation?.angle ?? window.orientation ?? 0);
+    if (first && this.camera) { this.camera = false; this.#zero = headingOf(this.#raw.back) - this.yaw; } // 遅れて届いたら、向きを保ったままセンサーに切り替える
+  };
+  start() { this.stop(); this.#raw = null; this.#relative = this.camera = false; this.turn.reset(); this.#hand = { yaw: 0, pitch: 0 }; this.#zero = 0; this.x = 0; this.side.reset(); this.#fresh = true; for (const t of SOURCES) addEventListener(t, this.#listen); }
+  stop() { for (const t of SOURCES) removeEventListener(t, this.#listen); }
+  /** センサーの値が届くまで待つ。届かなければfalse。 */
+  async ready(ms = 2000) { const end = performance.now() + ms; while (!this.sensed && performance.now() < end) await new Promise((r) => setTimeout(r, 50)); return this.sensed; }
+  useCamera() { if (!this.#raw) { this.camera = true; this.turn.reset(); } }
+  /** カメラ映像から向きを逆算しているのに、しばらく手がかりがない。 */
+  get blind() { return this.camera && this.turn.lost > 8; }
+  /** 端末を振って狙えるか。センサーもカメラも使わないパソコンでは、マウスで見回す。 */
+  get moves() { return this.sensed || this.camera; }
+  /** 向きセンサーが動いているか。 */
   get sensed() { return this.#raw !== null; }
   get forward() { return this.back.map((v) => -v); }
   get yaw() { return headingOf(this.back); }
   /** いま向いている方向と立ち位置を、正面・中央にする。 */
-  recenter() { if (this.#raw) this.#zero = headingOf(this.#raw.back); this.#hand = { yaw: 0, pitch: 0 }; this.side.reset(); this.x = 0; this.#fresh = true; }
+  recenter() { if (this.#raw) this.#zero = headingOf(this.#raw.back); this.#hand = { yaw: 0, pitch: 0 }; this.turn.reset(); this.side.reset(); this.x = 0; this.#fresh = true; }
   drag(dx, dy) { this.#hand.yaw = wrap(this.#hand.yaw - dx); this.#hand.pitch = Math.max(-1.2, Math.min(1.2, this.#hand.pitch + dy)); }
   update(dt) {
     let to;
     if (this.#raw) to = Object.fromEntries(['right', 'up', 'back'].map((k) => [k, spin(this.#raw[k], this.#zero)]));
+    else if (this.camera) { const [right, up, back] = transpose(this.turn.pose); to = { right, up, back }; }
     else {
       const { yaw, pitch } = this.#hand, f = [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)], right = [Math.cos(yaw), 0, Math.sin(yaw)], back = f.map((v) => -v);
       to = { right, back, up: cross(back, right) };
     }
-    const k = this.#fresh ? 1 : 1 - Math.exp(-dt * 32); this.#fresh = false; // 細かい震えだけをならす
+    const k = this.#fresh || this.camera ? 1 : 1 - Math.exp(-dt * 32); this.#fresh = false; // 細かい震えだけをならす
     const mix = (a, b) => a.map((v, i) => v + (b[i] - v) * k);
     this.back = unit(mix(this.back, to.back)); this.right = unit(cross(mix(this.up, to.up), this.back)); this.up = cross(this.back, this.right);
     this.x += (this.side.x - this.x) * (1 - Math.exp(-dt * 12));
+  }
+  /** 新しいコマが届いていれば、カメラ映像から向きを逆算する。 */
+  see(video) {
+    if (!this.camera || !video.videoWidth || video.currentTime === this.#frame) return;
+    this.#frame = video.currentTime;
+    const { videoWidth: vw, videoHeight: vh } = video, k = 128 / Math.max(vw, vh), w = Math.round((vw * k) / 4) * 4, h = Math.round((vh * k) / 4) * 4;
+    if (this.eyes?.canvas.width !== w || this.eyes.canvas.height !== h) this.eyes = Object.assign(document.createElement('canvas'), { width: w, height: h }).getContext('2d', { willReadFrequently: true });
+    this.eyes.drawImage(video, 0, 0, w, h);
+    const d = this.eyes.getImageData(0, 0, w, h).data, img = new Float32Array(w * h);
+    for (let i = 0; i < img.length; i++) img[i] = d[i * 4] * 0.3 + d[i * 4 + 1] * 0.6 + d[i * 4 + 2] * 0.1;
+    this.turn.push(img, w, h, 1.34 * Math.min(w, h));
   }
   /** カメラ映像から横移動を調べる(1秒に15回まで)。 */
   watch(video, now) {

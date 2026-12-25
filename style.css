@@ -60,6 +60,7 @@ input[type=range]{width:100%;min-width:0;height:36px;margin:0;accent-color:var(-
 #drillResult{display:grid;grid-template-columns:1fr auto;align-items:end;gap:2px 16px;padding:16px 18px;border-radius:8px;background:var(--raise)}#drillResult strong{grid-column:1/-1;font:900 17px/1.4 var(--disp)}
 #resultScore{font:600 58px/1 var(--num)}#resultCoins{font-weight:800;color:#ffc54a;text-align:right}#resultRows{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:10px 0 0}#resultRows dt{font-size:11.5px;color:var(--mute)}#resultRows dd{margin:0;font:600 22px/1.2 var(--num)}
 
+#gyroHelp{padding:14px 18px;border-radius:8px;background:var(--raise);font-size:14px}#gyroHelp strong{font:900 18px/1.5 var(--disp)}#gyroHelp ol{margin:6px 0 0;padding-left:1.4em}
 #aimList{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:6px}#aimList input{position:absolute;opacity:0}#aimList span{display:grid;align-content:center;min-height:54px;padding:4px 12px;border-radius:6px;background:var(--raise);font-weight:800;font-size:14px;line-height:1.35;cursor:pointer}#aimList small{font-size:11px;font-weight:600;color:var(--mute)}
 #aimList :checked+span{background:var(--text);color:var(--ink)}#aimList :checked+span small{color:inherit}#aimList :focus-visible+span{outline:2px solid var(--hot);outline-offset:2px}#aimNote{min-height:3.4em}#resultAdvice{grid-column:1/-1;font-size:14px;margin-top:8px}#resultAdvice:empty{display:none}
 .range:not(.editing) :is(#reload,#swap,#ammo),.hold:not(.editing) #fire{display:none}

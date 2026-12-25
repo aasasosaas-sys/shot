@@ -26,9 +26,9 @@ export class Training {
   async load(gun) { this.gun = gun; const { DrillView } = await import('./view/drill.js'); this.view ??= new DrillView(gun.scene.environment); }
   begin(kind) {
     this.drill = kind === 'zombie' ? new Horde() : new Range({ dist: Number(chosen('dist')), aim: chosen('aim') });
-    this.#paid = false; this.pose.start(); this.view.prepare(this.drill, this.gun.renderer); this.gun.world = this.view;
+    this.#paid = false; this.view.prepare(this.drill, this.gun.renderer); this.gun.world = this.view;
   }
-  go() { if (this.drill.kind === 'zombie') this.drill.all = this.pose.sensed; }
+  go() { if (this.drill.kind === 'zombie') this.drill.all = this.pose.moves; }
   get eye() { return [this.pose.x, EYE, 0]; }
   /** 照準の先に何かいるか。 */
   aimed(weapon) { if (this.drill.over) return false; return this.drill.find(this.eye, this.pose.forward, weapon) !== null; }
@@ -45,6 +45,7 @@ export class Training {
   frame(dt, { running, centering, fov, aspect, video }) {
     const { drill, pose } = this;
     if (centering) pose.recenter();
+    pose.see(video);
     pose.update(dt);
     if (drill.aim === 'cover' && !centering) pose.watch(video, performance.now());
     if (running) drill.update(dt, this.eye, pose.forward);

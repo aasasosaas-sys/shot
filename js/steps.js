@@ -25,7 +25,8 @@ export class StepCounter {
 export async function requestMotion() {
   // 2つとも、待たずに続けて呼ぶ(待つとボタン操作の扱いが切れる)
   const ask = [window.DeviceMotionEvent, window.DeviceOrientationEvent].map((E) => E?.requestPermission?.());
-  await Promise.allSettled(ask); // 拒否されたら、宝箱は時間式、見分け方は服装だけになる
+  const got = await Promise.allSettled(ask); // 拒否されたら、宝箱は時間式、見分け方は服装だけになる
+  return !got.some((r) => r.status === 'rejected' || r.value === 'denied');
 }
 
 /** 背面カメラの向きを記録する。検出は少し遅れて届くので、撮影した瞬間の向きを取り出せるようにする。 */

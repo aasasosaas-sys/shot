@@ -94,7 +94,7 @@ async function prepare() {
   S.slots = loadout(); S.weapon = S.baseWeapon = S.slots[0];
   const gun = loadGun();
   gun.catch(() => { /* 下のawaitで知らせる */ });
-  await motion;
+  S.motionAllowed = await motion;
   await vision.openCamera();
   gunView = await gun;
 }
@@ -166,31 +166,45 @@ $('joinForm').onsubmit = (ev) => {
     enterLobby();
   });
 };
-const toDrill = () => { message(); $('drillResult').hidden = true; show('drill'); renderTraining(); scrollTo(0, 0); };
+/** センサーが使えないときの直し方。 */
+function showGyroHelp() {
+  const apple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  $('gyroSteps').replaceChildren(...(apple
+    ? ['このページ(アプリ)を完全に閉じて、開き直す', 'もう一度始めると「動作と方向へのアクセス」を聞かれるので「許可」を押す', '聞かれないときは、LINEなどのアプリ内ではなくSafariで開く']
+    : ['Chromeのアドレスバー左のアイコンを押し、「権限」か「サイトの設定」を開く', '「モーションセンサー」を許可にする', 'ページを開き直して、もう一度始める。LINEなどのアプリ内で開いているときは、Chromeで開く']
+  ).map((t) => { const li = document.createElement('li'); li.textContent = t; return li; }));
+  $('gyroWhy').textContent = S.motionAllowed === false ? 'センサーが許可されていないので、カメラの映像で動かしました' : 'センサーの反応がないので、カメラの映像で動かしました';
+  $('gyroHelp').hidden = false;
+}
+const toDrill = () => { message(); $('drillResult').hidden = $('gyroHelp').hidden = true; show('drill'); renderTraining(); scrollTo(0, 0); };
 $('practice').onclick = toDrill;
 const startDrill = (kind, button) => guarded(button, async (e) => {
   const prepared = prepare();
   goFullscreen();
   await prepared;
-  await training.load(gunView);
-  if (e !== epoch) return;
+  training.pose.start();
+  const [moving] = await Promise.all([training.pose.ready(S.motionAllowed === false ? 0 : 2000), training.load(gunView)]);
+  if (e !== epoch) { training.pose.stop(); return; }
+  // センサーが使えないスマホでは、カメラ映像から向きを逆算する。パソコンではマウスで見回す
+  if (!moving && matchMedia('(pointer: coarse)').matches) training.pose.useCamera();
   S.role = 'solo'; S.mode = 'ffa'; S.myId = 'p0'; S.players = [newPlayer('p0', S.myName, true)]; S.score = {}; S.drill = kind;
   document.body.classList.add('drill');
   keepAwake(); S.phase = 'countdown';
   training.begin(kind); $('life').hidden = kind === 'range';
   document.body.classList.toggle('range', kind === 'range'); document.body.classList.toggle('hold', !!training.drill.hold);
   enterGame(); resetRound(); renderChest(); $('effects').textContent = '';
-  for (let i = 0; i < 3; i++) later(() => { banner(String(3 - i), training.pose.sensed ? (training.drill.hold ? '照準を球に合わせ続ける。撃たなくていい' : '正面を向いて構えて') : '画面を指でなぞって見回す'); sfx.tick(); haptic('tick'); }, i * 1000);
+  for (let i = 0; i < 3; i++) later(() => { banner(String(3 - i), training.pose.camera ? 'スマホを動かして狙う。カメラの映像で向きを読み取ります' : training.pose.moves ? (training.drill.hold ? 'スマホを動かして、照準を球に合わせ続ける' : 'スマホを動かして狙う。正面を向いて構えて') : 'マウスで引っぱって見回す'); sfx.tick(); haptic('tick'); }, i * 1000);
   later(() => { S.phase = 'fight'; training.go(); banner('GO'); sfx.go(); haptic('go'); later(() => { if ($('banner').children[0].textContent === 'GO') banner(); }, 700); }, 3000);
 });
 $('startRange').onclick = () => startDrill('range', $('startRange'));
 $('startZombie').onclick = () => startDrill('zombie', $('startZombie'));
 /** 練習を終えて、成績とコインを見せる。 */
 function leaveDrill() {
-  const r = training.settle();
+  const r = training.settle(), byCamera = training.pose.camera;
   if (r?.coins) earn(r.coins);
   backHome();
   toDrill();
+  if (byCamera) showGyroHelp();
   if (r && (r.drill.shots || r.drill.onTime || r.drill.over)) showDrillResult(r);
 }
 let drillAt = 0, groanAt = 0;
@@ -211,7 +225,7 @@ function tickDrill(now) {
     if (now > groanAt) { groanAt = now + 1800 + Math.random() * 2200; const z = d.zombies.filter((z) => !z.dead)[0]; if (z && S.phase === 'fight') sfx.groan(Math.sin(z.angle - training.pose.yaw)); }
     const t = d.threats(training.pose.yaw, half); for (const k of ['left', 'right']) { const el = $(`${k}Threat`); el.hidden = t[k] === Infinity; el.classList.toggle('near', t[k] < 2); }
   }
-  const text = d.kind !== 'range' ? '' : d.hold ? `命中 ${Math.round(d.accuracy * 100)}%` : d.streak > 2 ? `${d.streak}連続` : '';
+  const text = training.pose.blind && S.phase === 'fight' ? '向きを見失いました。ゆっくり動かしてください' : d.kind !== 'range' ? '' : d.hold ? `命中 ${Math.round(d.accuracy * 100)}%` : d.streak > 2 ? `${d.streak}連続` : '';
   if ($('effects').textContent !== text) $('effects').textContent = text;
   const clock = d.kind === 'range' ? Math.ceil(d.left) : d.wave;
   if (S.hp !== (d.hp ?? MAX_HP) || Number($('myScore').textContent) !== Math.round(d.score) || Number($('foeScore').textContent) !== clock) { S.hp = d.hp ?? MAX_HP; renderHud(); }
@@ -224,9 +238,9 @@ function drillShot() {
   haptic(hit.killed && S.drill === 'zombie' ? 'kill' : hit.head ? 'head' : 'hit');
   showDamage({ dmg: S.drill === 'range' ? hit.points : hit.dmg, zone: hit.head ? 'head' : 'body' });
 }
-// 向きセンサーが使えないときは、画面をなぞって見回す
+// センサーのないパソコンでは、マウスで見回す
 let look = null;
-$('hud').addEventListener('pointerdown', (e) => { if (S.drill && !training.pose.sensed && e.target === $('hud')) look = { id: e.pointerId, x: e.clientX, y: e.clientY }; });
+$('hud').addEventListener('pointerdown', (e) => { if (S.drill && e.pointerType === 'mouse' && !training.pose.moves && e.target === $('hud')) look = { id: e.pointerId, x: e.clientX, y: e.clientY }; });
 $('hud').addEventListener('pointermove', (e) => { if (!look || e.pointerId !== look.id) return; const k = 1.4 / innerHeight / vision.zoom; training.pose.drag((e.clientX - look.x) * k, (e.clientY - look.y) * k); look.x = e.clientX; look.y = e.clientY; });
 for (const t of ['pointerup', 'pointercancel']) addEventListener(t, (e) => { if (look?.id === e.pointerId) look = null; });
 

@@ -459,7 +459,7 @@ function setAim(on) {
   document.body.classList.toggle('scoped', on && !!w.scope);
   $('aim').classList.toggle('on', on);
 }
-const pace = () => (performance.now() < S.rapidUntil ? 0.65 : 1);
+const pace = () => (performance.now() < S.rapidUntil ? 0.75 : 1);
 const canAct = () => S.phase === 'fight' && S.hp > 0;
 function reload() {
   const w = WEAPONS[S.weapon];

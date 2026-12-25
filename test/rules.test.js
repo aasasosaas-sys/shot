@@ -52,10 +52,10 @@ test('宝箱の中身は役に立つものだけ', () => {
   }
   assert.equal(drawLoot(() => 0.999, { hp: 50, armor: 0 }), 'legend');
 });
-test('アーマーが先に減る。強化弾は1.5倍', () => {
+test('アーマーが先に減る。強化弾は1.25倍', () => {
   assert.deepEqual(applyDamage(100, 50, 65), { hp: 85, armor: 0 });
   assert.deepEqual(applyDamage(10, 0, 65), { hp: 0, armor: 0 });
-  assert.equal(damageFor('sniper', 'head', 1, true), 150);
+  assert.equal(damageFor('sniper', 'head', 1, true), 125);
 });
 test('限定武器は選んだものだけが出て、所持中は重ねて出ない', () => {
   const full = { hp: 100, armor: 0 };

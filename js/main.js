@@ -1,6 +1,6 @@
 import { LOOT, CHEST_METERS, CHEST_FALLBACK_MS, CHEST_OPEN_MS, CHEST_MAX, EFFECT_MS, drawLoot, applyDamage, WEAPONS, MAX_HP, COUNTDOWN_MS, TRADE_WINDOW_MS, findTarget, damageFor, sideOf, sidesAlive, startBlocker, MAX_PLAYERS, TEAMS, makeCode, normalizeCode, cleanName } from './rules.js';
 import { Vision } from './vision.js';
-import { gunView as sharedGun, setThumbnail } from './gun.js';
+import { setThumbnail } from './thumbs.js';
 import { Net } from './net.js';
 import { setupInstall } from './install.js';
 import { sfx, unlockAudio } from './audio.js';
@@ -8,7 +8,7 @@ import { STEP_METERS, requestMotion, watchSteps, watchYaw } from './steps.js';
 import { compare, zoneWeights, lookalikes, averageSignature, cleanSignature } from './identity.js';
 import { Locator, sight, wrap } from './locate.js';
 import { REWARD, SKINS } from './collection.js';
-import { deck, loadout, skinOf, earn, openHome, openArmory, closeStage } from './armory.js';
+import { loadGun, deck, loadout, skinOf, earn, openHome, openArmory, closeStage } from './armory.js';
 import qrcode from '../vendor/qrcode.js';
 
 const $ = (id) => document.getElementById(id);
@@ -27,7 +27,7 @@ const S = {
   myId: 'p0', myReady: false, myName: '',
   players: [], mode: 'ffa', score: {}, target: 3, round: 0, // 部屋主が正しい値を持ち、全員に配る
   hp: MAX_HP, foeHp: MAX_HP, aimedId: null, scanId: null,
-  weapon: 'rifle', baseWeapon: 'rifle', slots: ['rifle', 'pistol'], burstLeft: 0, special: null, ammo: {}, firing: false, aiming: false, nextShot: 0, reloading: 0,
+  weapon: 'rifle', baseWeapon: 'rifle', slots: ['rifle', 'pistol'], burstLeft: 0, pressedAt: 0, released: true, special: null, ammo: {}, firing: false, aiming: false, nextShot: 0, reloading: 0,
   armor: 0, chests: 0, progress: 0, opening: 0, boostUntil: 0, rapidUntil: 0, // progress: 次の宝箱までの割合(0〜1)
 };
 const player = (id) => S.players.find((p) => p.id === id);
@@ -51,6 +51,11 @@ $('cpu').checked = store.get('cpu') === '1';
 $('cpu').onchange = () => { store.set('cpu', $('cpu').checked ? '1' : '0'); if (vision.ready) location.reload(); };
 const invited = normalizeCode(new URLSearchParams(location.hash.slice(1)).get('room'));
 if (invited) $('code').value = invited;
+$('home').classList.toggle('invited', !!invited);
+addEventListener('hashchange', () => { // 開いたまま別の招待リンクを踏んだとき
+  const code = normalizeCode(new URLSearchParams(location.hash.slice(1)).get('room'));
+  if (code) { $('code').value = code; $('home').classList.add('invited'); }
+});
 
 const message = (t = '') => { $('message').textContent = t; };
 function show(id) {
@@ -75,21 +80,32 @@ async function prepare() {
   S.myName = cleanName($('name').value);
   store.set('name', $('name').value.trim());
   S.slots = loadout(); S.weapon = S.baseWeapon = S.slots[0];
+  const gun = loadGun();
+  gun.catch(() => { /* 下のawaitで知らせる */ });
   await motion;
   await vision.openCamera();
+  gunView = await gun;
 }
 function goFullscreen() {
   document.documentElement.requestFullscreen?.({ navigationUI: 'hide' })
     .then(() => screen.orientation?.lock?.('landscape')).catch(() => {});
 }
-async function keepAwake() { try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* 非対応 */ } }
+async function keepAwake() {
+  try {
+    const lock = await navigator.wakeLock?.request('screen');
+    if (S.role) { wakeLock?.release?.(); wakeLock = lock; } else lock?.release(); // 待つ間に部屋を出ていた
+  } catch { /* 非対応 */ }
+}
 
+let starting = 0; // 準備中のボタンの数
 async function guarded(button, fn) {
+  starting++;
   const label = button.textContent;
   button.disabled = true; button.textContent = '準備中…';
   const e = ++epoch;
   try { await fn(e); } catch (err) { if (e === epoch) { backHome(); message(err.message); } }
   button.disabled = false; button.textContent = label;
+  if (!--starting && !S.role) vision.closeCamera();
 }
 function loadModel() {
   const e = epoch;
@@ -107,6 +123,7 @@ $('toGacha').onclick = () => { if ($('lobby').hidden) toArmory(0, 'gacha'); };
 $('back').onclick = () => { show('home'); openHome(); };
 $('create').onclick = () => guarded($('create'), async (e) => {
   await prepare();
+  if (e !== epoch) return;
   S.role = 'host'; S.code = makeCode(); S.myId = 'p0'; S.players = []; S.players.push({ ...newPlayer('p0', S.myName), ...showcase() });
   await net.host(S.code, (n) => (inMatch() ? 'いまは対戦中です。終わってからもう一度参加してください。' : n + 1 >= MAX_PLAYERS ? `この部屋は満員です(最大${MAX_PLAYERS}人)。` : null));
   if (e !== epoch) return;
@@ -119,7 +136,8 @@ $('joinForm').onsubmit = (ev) => {
   $('code').blur();
   guarded($('joinForm').querySelector('button'), async (e) => {
     await prepare();
-    S.role = 'guest'; S.code = code; S.players = [];
+    if (e !== epoch) return;
+    S.role = 'guest'; S.code = code; S.players = []; S.myId = null; // 番号は部屋主が決める
     await net.join(code);
     if (e !== epoch) return;
     enterLobby();
@@ -133,6 +151,7 @@ $('practice').onclick = () => guarded($('practice'), async (e) => {
   if (e !== epoch) return;
   S.role = 'solo'; S.mode = 'ffa'; S.myId = 'p0'; S.players = [];
   S.players.push(newPlayer('p0', S.myName, true)); S.players.push(newPlayer('bot', '練習相手', true)); S.score = {}; resetChests();
+  keepAwake();
   enterGame(); S.phase = 'fight'; resetRound();
   banner('練習', '映った人が的になります');
   later(() => banner(), 2500);
@@ -239,9 +258,9 @@ function backHome() {
   epoch++;
   clearTimers();
   net.close();
-  vision.stop();
+  vision.stop(); if (!starting) vision.closeCamera();
   S.role = null; S.phase = 'menu';
-  S.players = []; S.myReady = false; S.scanId = null;
+  S.players = []; S.myReady = false; S.scanId = null; waiting.clear();
   document.body.classList.remove('scanning');
   setAim(false); S.firing = false;
   wakeLock?.release?.(); wakeLock = null;
@@ -269,12 +288,13 @@ net.addEventListener('joined', () => { if (S.role === 'guest') toHost({ t: 'hell
 net.addEventListener('left', ({ detail: { id } }) => {
   if (S.role === 'guest') { backHome(); message('部屋との接続が切れました。もう一度「参加する」を押すと入り直せます。'); return; }
   if (S.role !== 'host') return;
+  waiting.delete(id);
   const gone = player(id);
   if (!gone) return;
   const text = `${gone.name}さんとの接続が切れました。同じコードで入り直せます。`;
   S.players = S.players.filter((p) => p.id !== id);
   if (inMatch() && S.players.length >= 2) {
-    net.broadcast({ t: 'gone', id }); addFeed(`${gone.name} 切断`);
+    net.broadcast({ t: 'gone', id }); addFeed(`${gone.name} 切断`); locator.leave(id); colorOnly.leave(id);
     if (S.mode === 'team' && new Set(S.players.map((p) => p.team)).size < 2) { abortMatch(text); return; }
     renderHud(); checkAligned(); checkRoundEnd(); return;
   }
@@ -283,19 +303,25 @@ net.addEventListener('left', ({ detail: { id } }) => {
 });
 /** 人数が足りなくなったので、残った全員を部屋に戻す。 */
 function abortMatch(text) {
-  net.broadcast({ t: 'abort', text }); toLobby(text); syncRoom();
+  net.broadcast({ t: 'abort', text }); toLobby(text); syncRoom(); admitWaiting();
 }
 function toLobby(text) {
-  clearTimers(); S.phase = 'lobby'; S.firing = false; S.opening = 0; setAim(false); vision.stop();
+  clearTimers(); document.body.classList.remove('scanning'); S.phase = 'lobby'; S.firing = false; S.opening = 0; setAim(false); vision.stop();
   show('lobby'); renderLobby(); message(text);
 }
 
+/** 対戦が始まる瞬間に入ってきた人。終わってから部屋に加える。 */
+const waiting = new Map();
+function admitWaiting() {
+  const list = [...waiting]; waiting.clear();
+  for (const [id, m] of list) if (net.conns.has(id)) hostReceive(id, m);
+}
 /** 部屋主が受け取るもの。fromは接続から決まるので、なりすましはできない。 */
 function hostReceive(from, m) {
   switch (m.t) {
     case 'hello': {
       let p = player(from);
-      if (!p) { if (inMatch()) return; p = newPlayer(from, ''); S.players.push(p); message(); }
+      if (!p) { if (inMatch()) { waiting.set(from, m); return; } p = newPlayer(from, ''); S.players.push(p); message(); }
       p.name = cleanName(m.name); p.ready = m.ready === true; p.sensor = m.sensor === true; Object.assign(p, cleanShowcase(m));
       syncRoom(); break;
     }
@@ -326,6 +352,8 @@ const announce = (m) => { net.broadcast(m); playerReceive(m); };
 
 /** 参加者全員(部屋主自身も含む)が受け取るもの。 */
 function playerReceive(m) {
+  // 自分が参加していない対戦の知らせは無視する(始まる瞬間に入室したとき)
+  if (!['refused', 'room', 'abort'].includes(m.t) && !(m.t === 'round' ? S.role === 'host' || (S.myId && m.players?.some?.((p) => p.id === S.myId)) : me())) { if (m.t === 'round') message('対戦が始まりました。終わると参加できます。'); return; }
   switch (m.t) {
     case 'refused': backHome(); message(String(m.reason ?? '').slice(0, 60)); break;
     case 'room': S.myId = String(m.you); applyRoom(m); renderLobby(); break;
@@ -336,7 +364,7 @@ function playerReceive(m) {
     case 'hit': takeHit(m); break;
     case 'hp': if (S.phase === 'fight') onFoeHp(m); break;
     case 'kill': onKill(m); break;
-    case 'gone': S.players = S.players.filter((p) => p.id !== m.id); renderHud(); break;
+    case 'gone': addFeed(`${player(m.id)?.name ?? '?'} 切断`); locator.leave(m.id); colorOnly.leave(m.id); S.players = S.players.filter((p) => p.id !== m.id); renderHud(); break;
     case 'result': showResult(m); break;
     case 'abort': toLobby(String(m.text ?? '').slice(0, 80)); break;
   }
@@ -362,7 +390,8 @@ function beginRound(m) {
   if (S.role === 'guest') applyRoom(m);
   clearTimers(); document.body.classList.remove('scanning');
   S.score = safeScore(m.score); S.target = Number(m.target) || 3; S.round = Number(m.round) || 1;
-  if (S.round === 1) { resetChests(); clearFeed(); }
+  clearFeed(); // 消えるのを待つタイマーも止まるので、毎ラウンド消す
+  if (S.round === 1) resetChests();
   locator.reset(S.players.map((p) => p.id)); colorOnly.reset(S.players.map((p) => p.id)); meters = 0;
   weights = zoneWeights(S.players);
   // 3人以上で、全員に向きセンサーがあれば、整列して位置の基準を作る
@@ -420,7 +449,7 @@ function checkRoundEnd() {
 const sideName = (side) => (S.mode === 'team' ? TEAMS[side] : player(side)?.name) ?? '?';
 function showResult(m) {
   S.score = safeScore(m.score);
-  S.phase = 'result'; S.firing = false; S.opening = 0; gunView.closeChest(); setAim(false); renderHud();
+  S.phase = 'result'; S.firing = false; cancelOpening(); setAim(false); renderHud();
   const won = m.winner === sideOf(me(), S.mode);
   const sides = [...new Set(S.players.map((p) => sideOf(p, S.mode)))].sort((a, b) => (S.score[b] ?? 0) - (S.score[a] ?? 0));
   const table = sides.slice(0, 4).map((x) => `${sideName(x)} ${S.score[x] ?? 0}`).join(' ・ ');
@@ -432,13 +461,14 @@ function showResult(m) {
     S.phase = 'over'; vision.stop(); show('lobby');
     $('lobbyTitle').textContent = won ? '勝ち!' : `${sideName(m.winner)}の勝ち`;
     renderLobby();
+    if (S.role === 'host') admitWaiting();
   }, 4000);
 }
 
 /* ---------- 撃ち合い ---------- */
 function enterGame() {
   show(null);
-  gunView = sharedGun(); gunView.mount($('gun'));
+  gunView.mount($('gun'));
   gunView.prepare([...S.slots, ...deck()].map((id) => [id, skinOf(id)]));
   vision.readColors = S.players.length > 2;
   vision.start();
@@ -467,6 +497,7 @@ function reload() {
   if (w.limited || S.reloading || S.opening || S.ammo[S.weapon] === w.mag || !['fight', 'countdown'].includes(S.phase)) return;
   const ms = w.reload * pace();
   S.reloading = performance.now() + ms;
+  if (!w.auto) { S.firing = false; S.burstLeft = 0; }
   setAim(false); sfx.reload(ms); gunView.reload(ms); renderHud();
 }
 function swapWeapon() {
@@ -483,7 +514,7 @@ function equip(id) {
 function shoot(now) {
   const w = WEAPONS[S.weapon];
   if (w.burst) { S.burstLeft = (S.burstLeft || w.burst) - 1; if (!S.burstLeft) S.firing = false; }
-  else if (!w.auto) S.firing = false;
+  else if (!w.auto || S.released) S.firing = false;
   if (w.limited && S.ammo[S.weapon] === 0) return; // 消えるのを待っている
   if (S.ammo[S.weapon] === 0) { S.firing = false; S.burstLeft = 0; sfx.empty(); reload(); return; }
   S.nextShot = now + (w.burst && !S.burstLeft ? w.rest : w.interval) * pace();
@@ -496,8 +527,8 @@ function shoot(now) {
     if (S.role === 'solo') practiceHit(hit); else toHost(hit);
   }
   if (S.ammo[S.weapon] === 0) {
-    if (w.limited) { const used = S.weapon; later(() => { if (S.special !== used) return; S.special = null; if (S.weapon === used) equip(S.baseWeapon); }, 350); }
-    else later(reload, 250);
+    if (w.limited) { const used = S.weapon; later(() => { if (S.special !== used) return; S.special = null; if (S.weapon === used) equip(S.baseWeapon); else renderHud(); }, 350); }
+    else { const emptied = S.weapon; later(() => { if (S.weapon === emptied && !S.ammo[emptied]) reload(); }, 250); }
   }
   renderHud();
 }
@@ -571,7 +602,7 @@ function showDamage(m) {
   const b = document.createElement('b');
   b.textContent = dmg; b.className = m.armored ? 'armor' : m.zone === 'head' ? 'head' : '';
   b.style.left = `${26 + Math.random() * 34}px`; b.style.top = `${-34 + Math.random() * 26}px`; // 連射でも重ならないよう散らす
-  b.onanimationend = () => b.remove();
+  setTimeout(() => b.remove(), 800);
   $('damage').append(b);
 }
 function takeHit(m) {
@@ -585,7 +616,7 @@ function takeHit(m) {
   const el = $('hurt'); el.className = ''; void el.offsetWidth; el.className = 'show';
   renderHud();
   if (S.hp === 0) {
-    if (S.opening) { S.opening = 0; S.chests++; gunView.closeChest(); banner(); renderChest(); } // 開ける途中で倒れたら宝箱は戻る
+    if (S.opening) { cancelOpening(); banner(); }
     S.firing = false; setAim(false);
     toHost({ t: 'down', by: m.from });
   }
@@ -609,8 +640,13 @@ function addProgress(p) {
 function openChest() {
   if (!canAct() || !S.chests || S.opening) return;
   S.chests--; S.opening = performance.now() + CHEST_OPEN_MS;
-  S.firing = false; S.reloading = 0; setAim(false);
+  S.firing = false; S.burstLeft = 0; S.reloading = 0; setAim(false);
   sfx.open(); gunView.openChest(CHEST_OPEN_MS); renderChest(); renderHud();
+}
+/** 開ける途中で倒れたり勝負がついたりしたら、宝箱は手元に戻る。 */
+function cancelOpening() {
+  if (S.opening) { S.opening = 0; S.chests++; renderChest(); }
+  gunView.closeChest();
 }
 function applyLoot(id) {
   if (id.startsWith('weapon:')) {
@@ -645,7 +681,7 @@ function renderChest() {
   el.classList.toggle('has', S.chests > 0);
   el.children[0].textContent = S.chests ? `宝箱を開ける ×${S.chests}` : '宝箱';
   el.children[1].textContent = S.chests >= CHEST_MAX ? 'これ以上持てない' : motion.alive ? `次まで約${Math.ceil(rest * CHEST_METERS)}m歩く` : `次まで${Math.ceil(rest * CHEST_FALLBACK_MS / 1000)}秒`;
-  el.children[2].style.width = `${S.progress * 100}%`;
+  el.children[2].style.width = `${Math.round(S.progress * 100)}%`;
 }
 
 /* ---------- 表示 ---------- */
@@ -658,7 +694,8 @@ function renderHud() {
   $('armor').hidden = S.armor === 0;
   $('armor').firstElementChild.style.height = `${S.armor * 2}%`;
   const ids = S.special ? [...S.slots, S.special] : S.slots, next = ids[(ids.indexOf(S.weapon) + 1) % ids.length];
-  if (next && $('swap').dataset.weapon !== next) { $('swap').dataset.weapon = next; $('swapName').textContent = WEAPONS[next].name; setThumbnail($('swapImg'), next, skinOf(next)); }
+  const face = `${next}|${skinOf(next)}`; // 見た目を変えたら絵も変える
+  if ($('swap').dataset.face !== face) { $('swap').dataset.face = face; $('swapName').textContent = WEAPONS[next].name; setThumbnail($('swapImg'), next, skinOf(next)); }
   $('ammo').children[0].textContent = w.name;
   $('ammo').children[1].textContent = S.reloading ? '…' : S.ammo[S.weapon];
   $('ammo').lastElementChild.textContent = w.mag;
@@ -693,11 +730,14 @@ function drawBrackets(box, lock, label) {
 let looping = false;
 function startLoop() { if (!looping) { looping = true; requestAnimationFrame(loop); } }
 function loop() {
-  if (S.phase === 'scan') { tickScan(); requestAnimationFrame(loop); return; }
-  if ($('hud').hidden) { looping = false; return; }
+  if (S.phase !== 'scan' && $('hud').hidden) { looping = false; return; }
+  requestAnimationFrame(loop); // 先に予約する。途中で失敗しても画面が固まらない
+  if (S.phase === 'scan') { tickScan(); return; }
   const now = performance.now();
   if (S.reloading && now >= S.reloading) { S.reloading = 0; S.ammo[S.weapon] = WEAPONS[S.weapon].mag; renderHud(); }
   tickChest(now);
+  // 撃てない間に押した単発は、少しだけ待って撃つ。あとから勝手に撃たない
+  if (S.firing && !S.burstLeft && (S.released || !WEAPONS[S.weapon].auto) && now - S.pressedAt > 250) S.firing = false;
   if (S.firing && canAct() && !S.reloading && !S.opening && now >= S.nextShot) shoot(now);
 
   recognize();
@@ -706,7 +746,6 @@ function loop() {
   const shown = target?.box ?? vision.fresh().reduce((a, b) => (!a || b.score > a.score ? b : a), null);
   drawBrackets(shown, !!target?.enemy, target?.label ?? '');
   gunView.render(S.aiming, S.firing && canAct() && S.ammo[S.weapon] > 0);
-  requestAnimationFrame(loop);
 }
 
 /* ---------- 操作 ---------- */
@@ -714,7 +753,7 @@ function hold(el, down, up) {
   el.addEventListener('pointerdown', (e) => { e.preventDefault(); try { el.setPointerCapture(e.pointerId); } catch { /* 合成イベント */ } down(); });
   for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(t, () => up?.());
 }
-hold($('fire'), () => { if (canAct()) { S.firing = true; const spin = WEAPONS[S.weapon].spin; if (spin) S.nextShot = Math.max(S.nextShot, performance.now() + spin); $('fire').classList.add('on'); } }, () => { if (WEAPONS[S.weapon].auto) S.firing = false; $('fire').classList.remove('on'); });
+hold($('fire'), () => { if (canAct()) { S.firing = true; S.released = false; S.pressedAt = performance.now(); const spin = WEAPONS[S.weapon].spin; if (spin) S.nextShot = Math.max(S.nextShot, performance.now() + spin); $('fire').classList.add('on'); } }, () => { S.released = true; if (WEAPONS[S.weapon].spin) S.firing = false; $('fire').classList.remove('on'); });
 hold($('aim'), () => { if (!S.reloading && !S.opening && ['fight', 'countdown'].includes(S.phase)) setAim(!S.aiming); });
 hold($('reload'), reload);
 hold($('swap'), swapWeapon);
@@ -723,8 +762,10 @@ $('quit').onclick = () => { if (S.role === 'solo' || confirm(S.role === 'host' ?
 for (const t of ['touchmove', 'gesturestart', 'dblclick', 'contextmenu']) document.addEventListener(t, (e) => { if (document.body.classList.contains('live')) e.preventDefault(); }, { passive: false });
 addEventListener('resize', () => { if (!$('hud').hidden) gunView?.resize(); });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { S.firing = false; return; }
-  if (S.role) { keepAwake(); $('cam').play().catch(() => {}); }
+  if (document.hidden) { S.firing = false; S.burstLeft = 0; return; }
+  if (!S.role) return;
+  unlockAudio(); keepAwake(); // 電話などから戻ると、音もカメラも止まっていることがある
+  vision.openCamera().then(() => $('cam').play()).catch((e) => { if (!$('lobby').hidden) message(e.message); });
 });
 openHome();
 setupInstall();

@@ -8,20 +8,23 @@ function rng(seed) { return () => (seed = (seed * 48271) % 2147483647) / 2147483
 /** 継ぎ目なく並べられる、なめらかなノイズ(0〜1)。 */
 function noise(cx, cy, octaves, seed) {
   const out = new Float32Array(SIZE * SIZE); let amp = 1, total = 0;
+  const axis = (n) => { const a = new Int32Array(SIZE), b = new Int32Array(SIZE), f = new Float32Array(SIZE); for (let i = 0; i < SIZE; i++) { const u = (i / SIZE) * n, k = u | 0, t = u - k; a[i] = k; b[i] = (k + 1) % n; f[i] = t * t * (3 - 2 * t); } return [a, b, f]; };
   for (let o = 0; o < octaves; o++, amp *= 0.55) {
-    const w = Math.min(SIZE, cx << o), h = Math.min(SIZE, cy << o), r = rng(seed + o * 97), g = Float32Array.from({ length: w * h }, r); total += amp;
-    for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
-      const u = (x / SIZE) * w, v = (y / SIZE) * h, x0 = u | 0, y0 = v | 0; let fx = u - x0, fy = v - y0; fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
-      const x1 = (x0 + 1) % w, y1 = (y0 + 1) % h;
-      out[y * SIZE + x] += amp * ((g[y0 * w + x0] * (1 - fx) + g[y0 * w + x1] * fx) * (1 - fy) + (g[y1 * w + x0] * (1 - fx) + g[y1 * w + x1] * fx) * fy);
+    const w = Math.min(SIZE, cx << o), h = Math.min(SIZE, cy << o), r = rng(seed + o * 97), g = new Float32Array(w * h); total += amp;
+    for (let i = 0; i < g.length; i++) g[i] = r();
+    const [xa, xb, xf] = axis(w), [ya, yb, yf] = axis(h);
+    for (let y = 0, i = 0; y < SIZE; y++) {
+      const p = ya[y] * w, q = yb[y] * w, fy = yf[y];
+      for (let x = 0; x < SIZE; x++, i++) { const a = xa[x], b = xb[x], fx = xf[x], t = g[p + a] + (g[p + b] - g[p + a]) * fx, u = g[q + a] + (g[q + b] - g[q + a]) * fx; out[i] += amp * (t + (u - t) * fy); }
     }
   }
-  return out.map((v) => v / total);
+  for (let i = 0; i < out.length; i++) out[i] /= total;
+  return out;
 }
 function texture(pixel, { srgb = false } = {}) {
   const c = document.createElement('canvas'); c.width = c.height = SIZE;
-  const x = c.getContext('2d'), img = x.createImageData(SIZE, SIZE);
-  for (let i = 0; i < SIZE * SIZE; i++) { const [r, g, b] = pixel(i, i % SIZE, (i / SIZE) | 0); img.data.set([r, g, b, 255], i * 4); }
+  const x = c.getContext('2d'), img = x.createImageData(SIZE, SIZE), d = img.data;
+  for (let i = 0, k = 0; i < SIZE * SIZE; i++, k += 4) { const p = pixel(i, i % SIZE, (i / SIZE) | 0); d[k] = p[0]; d[k + 1] = p[1]; d[k + 2] = p[2]; d[k + 3] = 255; }
   x.putImageData(img, 0, 0);
   return wrapTex(c, srgb);
 }
@@ -52,7 +55,9 @@ const wearNoise = lazy(() => { const a = noise(16, 16, 4, 41), b = noise(6, 6, 3
  * 塗装や表面処理の質感を持った材質。wearは角のすり減り(0〜1)で、下地のbareが見える。
  */
 function surface({ color = 0xffffff, map = null, metal = 0.5, rough = 0.5, normal = null, normalScale = 0.5, wear = 0.35, bare = 0xb9bcc0, scratch = 0, coat = 0, coatRough = 0.08, irid = 0, emissive = null, emissiveMap = null, glow = 1 }) {
-  const m = new T.MeshPhysicalMaterial({ color, map, metalness: metal, roughness: Math.min(1, rough * 1.6), roughnessMap: smudge(), normalMap: normal, clearcoat: coat, clearcoatRoughness: coatRough, iridescence: irid, iridescenceIOR: 1.9, iridescenceThicknessMinimum: 180, iridescenceThicknessMaximum: 620 });
+  const base = { color, map, metalness: metal, roughness: Math.min(1, rough * 1.6), roughnessMap: smudge(), normalMap: normal };
+  // 透明な塗り重ねがいらない部品は、軽いほうの材質にする
+  const m = !coat && !irid ? new T.MeshStandardMaterial(base) : new T.MeshPhysicalMaterial({ ...base, clearcoat: coat, clearcoatRoughness: coatRough, iridescence: irid, iridescenceIOR: 1.9, iridescenceThicknessMinimum: 180, iridescenceThicknessMaximum: 620 });
   if (normal) m.normalScale.set(normalScale, normalScale);
   if (emissive !== null) { m.emissive.set(emissive); m.emissiveMap = emissiveMap; m.emissiveIntensity = glow; }
   m.onBeforeCompile = (s) => {
@@ -113,10 +118,12 @@ const engraveBump = lazy(() => {
   const d = x.getImageData(0, 0, SIZE, SIZE).data; return normalMap(Float32Array.from({ length: SIZE * SIZE }, (_, i) => d[i * 4] / 255), 1.7);
 });
 const radenMap = lazy(() => { // 割れた貝の小片
-  const r = rng(29), pts = Array.from({ length: 70 }, () => [r() * SIZE, r() * SIZE, r()]), pal = [[64, 178, 160], [92, 92, 196], [178, 88, 156], [70, 150, 206], [120, 188, 130]];
+  // 8×8のます目に1点ずつ置き、近くの9ますだけ調べる
+  const n = 8, cell = SIZE / n, r = rng(29), pts = Array.from({ length: n * n }, (_, i) => [((i % n) + r()) * cell, (((i / n) | 0) + r()) * cell, r()]), pal = [[64, 178, 160], [92, 92, 196], [178, 88, 156], [70, 150, 206], [120, 188, 130]];
   return texture((i, x, y) => {
-    let a = 1e9, b = 1e9, k = 0; pts.forEach(([px, py], j) => { let dx = Math.abs(x - px), dy = Math.abs(y - py); dx = Math.min(dx, SIZE - dx); dy = Math.min(dy, SIZE - dy); const d = Math.hypot(dx, dy); if (d < a) { b = a; a = d; k = j; } else if (d < b) b = d; });
-    if (b - a < 2.6 || pts[k][2] < 0.2) return [9, 8, 14]; const t = pts[k][2] * 4.99, n = t | 0; return mix(pal[n % 5], pal[(n + 1) % 5], (Math.sin(x * 0.12 + y * 0.07 + k) + 1) / 2).map((v) => Math.min(255, v * 1.05));
+    let a = 1e9, b = 1e9, k = 0; const cx = (x / cell) | 0, cy = (y / cell) | 0;
+    for (let v = -1; v < 2; v++) for (let u = -1; u < 2; u++) { const j = ((cy + v + n) % n) * n + ((cx + u + n) % n); let dx = Math.abs(x - pts[j][0]), dy = Math.abs(y - pts[j][1]); dx = Math.min(dx, SIZE - dx); dy = Math.min(dy, SIZE - dy); const d = Math.sqrt(dx * dx + dy * dy); if (d < a) { b = a; a = d; k = j; } else if (d < b) b = d; }
+    if (b - a < 2.6 || pts[k][2] < 0.2) return [9, 8, 14]; const t = pts[k][2] * 4.99, c = t | 0; return mix(pal[c % 5], pal[(c + 1) % 5], (Math.sin(x * 0.12 + y * 0.07 + k) + 1) / 2).map((v) => Math.min(255, v * 1.05));
   }, { srgb: true });
 });
 const galaxyMap = lazy(() => { const a = noise(3, 3, 5, 51), b = noise(4, 3, 5, 91), r = rng(5), stars = new Map(Array.from({ length: 420 }, () => [(r() * SIZE * SIZE) | 0, 90 + r() * 165])); return texture((i) => { let c = mix([5, 4, 20], [92, 36, 190], Math.max(0, a[i] - 0.42) * 3.4); c = mix(c, [40, 150, 235], Math.max(0, b[i] - 0.52) * 3.2); c = mix(c, [255, 150, 210], Math.max(0, a[i] * b[i] - 0.33) * 5); const s = stars.get(i); return s ? [s, s, 255] : c; }, { srgb: true }); });

@@ -7,7 +7,7 @@ self.addEventListener('fetch', (e) => {
   if (request.method !== 'GET' || !request.url.startsWith(self.registration.scope)) return;
   e.respondWith((async () => {
     try {
-      const res = await fetch(request);
+      const res = await fetch(request, { cache: 'no-cache' }); // 更新の直後に新旧のファイルが混ざらないよう、毎回確かめる
       if (res.status === 200) { const copy = res.clone(); e.waitUntil(caches.open(CACHE).then((c) => c.put(request, copy)).catch(() => {})); }
       return res;
     } catch (err) {

@@ -28,6 +28,7 @@ h2{margin:0;font:900 25px/1.3 var(--disp)}p{margin:0}
 #stageWrap{position:relative;height:clamp(210px,34vh,330px);user-select:none;-webkit-user-select:none}
 #stage{position:absolute;inset:0 -8px;touch-action:pan-y;cursor:grab}#stage canvas{width:100%;height:100%;display:block}
 #stageWrap::before{content:"";position:absolute;left:12%;right:12%;bottom:30px;height:26px;border-radius:50%;background:radial-gradient(closest-side,#000b,transparent)}
+#stageStill{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;transition:opacity .25s}#stage canvas{opacity:0;transition:opacity .25s}.ready #stage canvas{opacity:1}.ready #stageStill{opacity:0}
 #stageTitle{position:absolute;left:0;top:0;z-index:1;pointer-events:none}#stageTitle strong{display:block;font:900 clamp(25px,7.4vw,36px)/1.15 var(--disp);letter-spacing:-.03em}#stageTitle span{font-size:12.5px;color:var(--mute)}
 #stageStats{position:absolute;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(4,1fr);gap:12px;pointer-events:none;font-size:11px;color:var(--mute)}
 #stageStats i{display:block;height:3px;margin-top:3px;background:linear-gradient(90deg,var(--text) calc(var(--v)*100%),#fff2 0)}
@@ -40,6 +41,7 @@ h2{margin:0;font:900 25px/1.3 var(--disp)}p{margin:0}
 .field{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:14px;font-size:14px;font-weight:700}
 #menu input:not([type=radio],[type=checkbox]),#menu select{width:100%;min-width:0;min-height:48px;padding:0 14px;border:1px solid var(--line);border-radius:6px;background:#0c0e0f;font-size:16px}
 #joinForm{display:grid;grid-template-columns:1fr auto;gap:8px}#code:not(:placeholder-shown){font:600 23px/1 var(--num);letter-spacing:.2em}
+#home.invited #joinForm{order:-1;padding:12px;border:2px solid var(--hot);border-radius:8px}#home.invited #joinForm button{background:var(--hot);border-color:var(--hot);color:var(--ink)}#home.invited #create{min-height:48px;background:var(--panel);border-color:var(--line);color:var(--text);font-size:16px}
 details{font-size:13.5px;border-top:1px solid var(--line);padding-top:8px}summary{font-weight:700;cursor:pointer;min-height:36px;line-height:36px}
 details ul{margin:4px 0;padding-left:1.3em;color:var(--mute)}.check{display:flex;gap:10px;align-items:center;min-height:44px}.check input{width:22px;height:22px;accent-color:var(--hot)}
 #message{color:#ff9168;font-weight:700;padding-top:12px}#message:empty{display:none}

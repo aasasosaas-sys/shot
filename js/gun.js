@@ -1,4 +1,4 @@
-// 銃の表示。対戦中の構え、メニューでの展示、一覧用の小さな画像を1つの描画器でまかなう。
+// 銃の表示。対戦中の構えとメニューでの展示を1つの描画器でまかなう。
 import * as T from '../vendor/three.js';
 import { WEAPONS } from './rules.js';
 import { buildWeapon, buildChest } from './view/models.js';
@@ -22,7 +22,11 @@ function glowTexture() {
   return new T.CanvasTexture(c);
 }
 
+// 描画の細かさ。追いつかない端末では自動で下げる
+const SHARPNESS = [1.5, 1.2, 1, 0.75];
+
 export class GunView {
+  level = 0; slow = 0;
   constructor() {
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'gunview';
@@ -31,7 +35,7 @@ export class GunView {
     this.scene = new T.Scene(); this.scene.environmentIntensity = 0.85;
     this.camera = new T.PerspectiveCamera(50, 1, 0.05, 20);
     const sun = this.sun = new T.DirectionalLight(0xfff1df, 2.2); sun.position.set(-1.4, 3, 1.2); sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024); sun.shadow.normalBias = 0.012; Object.assign(sun.shadow.camera, { left: -1.4, right: 1.4, top: 1.4, bottom: -1.4, near: 0.1, far: 8 });
+    sun.shadow.mapSize.set(512, 512); sun.shadow.normalBias = 0.012; Object.assign(sun.shadow.camera, { left: -1.4, right: 1.4, top: 1.4, bottom: -1.4, near: 0.1, far: 8 });
     const rim = new T.DirectionalLight(0x9fc4ff, 1); rim.position.set(1.5, 0.6, -3);
     this.scene.add(sun, sun.target, rim, new T.HemisphereLight(0xdfe8ff, 0x57504a, 0.5));
     this.models = new Map();
@@ -47,8 +51,12 @@ export class GunView {
     this.shellMats = { brass, hull }; this.shellNo = 0;
     this.kick = 0; this.recoil = 0; this.aim = 0; this.last = 0; this.shotAt = -1e9; this.flashUntil = 0; this.reloadAt = 0; this.reloadMs = 1; this.chestAt = 0; this.chestMs = 1; this.spin = 0; this.equipAt = 0; this.turn = 0; this.drag = 0;
     this.ready = loadEnvironment(r).then((e) => { this.scene.environment = e; }).catch(() => { this.scene.children.forEach((c) => { if (c.isHemisphereLight) c.intensity = 3; }); });
+    // iPhoneなどで描画が一度失われると、環境光だけ戻らず真っ黒になる
+    this.canvas.addEventListener('webglcontextrestored', () => loadEnvironment(r).then((e) => { this.scene.environment = e; }).catch(() => {}));
     this.setWeapon('rifle');
   }
+  /** 描画の準備を裏で済ませる。対応していない端末では最初の描画のときに準備される。 */
+  async compile() { await Promise.race([this.renderer.compileAsync(this.scene, this.camera).catch(() => {}), new Promise((r) => setTimeout(r, 3000))]); }
   /** 表示する場所へキャンバスを移す。 */
   mount(parent) { if (this.canvas.parentElement !== parent) parent.append(this.canvas); this.resize(); }
   #model(id) {
@@ -71,6 +79,7 @@ export class GunView {
     this.setWeapon(shown, skin);
     const all = [this.chest, this.chestGlow, this.flash, this.tracer, ...this.shells, ...list.map(([id]) => this.#model(id))];
     this.camera.position.set(0, 0, 6); this.camera.rotation.set(0, 0, 0); this.camera.updateMatrixWorld();
+    this.sun.castShadow = false;
     for (const o of all) { o.visible = true; o.traverse((c) => { c.frustumCulled = false; }); }
     this.renderer.render(this.scene, this.camera);
     for (const o of all) { o.visible = false; o.traverse((c) => { c.frustumCulled = true; }); }
@@ -92,11 +101,17 @@ export class GunView {
   resize() {
     const { clientWidth: w, clientHeight: h } = this.canvas;
     if (!w || !h) return;
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, this.canvas.parentElement?.id === 'gun' ? 1.5 : 2));
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, SHARPNESS[this.level]));
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
   }
   #tick() { const now = performance.now(), dt = Math.min(0.05, (now - this.last) / 1000); this.last = now; return [now, dt]; }
+  /** 対戦中、1コマに30ms以上かかる状態が続いたら1段軽くする。 */
+  #adapt(gap) {
+    if (gap > 250) return; // 画面を離れていただけ
+    this.slow += ((gap > 30 ? 1 : 0) - this.slow) * 0.03;
+    if (this.slow > 0.6 && this.level < SHARPNESS.length - 1) { this.level++; this.slow = 0; this.resize(); }
+  }
 
   /** 動く部品: 遊底、ポンプ、弾倉、回転銃身。 */
   #animateParts(g, now, dt, reload, firing) {
@@ -124,6 +139,8 @@ export class GunView {
 
   /** 対戦中の構え。 */
   render(aiming, firing = false) {
+    if (performance.now() - this.last < 14) return; // 120Hzの画面でも60コマまで
+    this.#adapt(performance.now() - this.last); this.sun.castShadow = false; // 影は展示のときだけ
     const [now, dt] = this.#tick(), g = this.#model(this.id), u = g.userData;
     this.renderer.toneMappingExposure = 1.05; this.camera.fov = 50; this.camera.position.set(0, 0, 0); this.camera.rotation.set(0, 0, 0); this.camera.updateProjectionMatrix();
     this.kick *= Math.exp(-dt * 17); this.recoil += (this.kick - this.recoil) * (1 - Math.exp(-dt * 38));
@@ -147,6 +164,8 @@ export class GunView {
 
   /** メニューでの展示。横に引くと回せる。 */
   renderStage() {
+    if (performance.now() - this.last < 30) return; // 展示は30コマで足りる
+    this.sun.castShadow = true;
     const [now, dt] = this.#tick(), g = this.#model(this.id), chest = this.#animateChest(now, true);
     this.#hideEffects(); this.renderer.toneMappingExposure = 1.45; this.drag *= Math.exp(-dt * 3); this.turn += this.drag * dt; if (!this.held) this.turn += (Math.round(this.turn / (Math.PI * 2)) * Math.PI * 2 - this.turn) * (1 - Math.exp(-dt * 0.8));
     this.#animateParts(g, now, dt, 1, false);
@@ -172,14 +191,14 @@ export class GunView {
     return { min, max, top, bottom };
   }
 
-  /** 一覧に並べる静止画。いったん小さく描いて画像にし、元の表示に戻す。 */
+  /** 一覧用の静止画を作る。tools/bake-thumbs.cjs から使う。 */
   thumbnail(id, skin) {
     const shown = this.id, skinNow = this.#model(shown).userData.skin, at = this.equipAt, re = this.reloadAt, c = this.canvas, [w, h] = [c.width, c.height], asp = this.camera.aspect;
-    this.renderer.setPixelRatio(1); this.renderer.setSize(360, 180, false); this.camera.aspect = 2; this.setWeapon(id, skin);
+    this.renderer.setPixelRatio(1); this.renderer.setSize(480, 240, false); this.camera.aspect = 2; this.setWeapon(id, skin);
     const wasChest = this.chest.visible; this.chest.visible = this.chestGlow.visible = false; this.#hideEffects();
     const m = this.#model(id); m.visible = true; for (const k of ['bolt', 'pump', 'mag']) if (m.userData[k]) { m.userData[k].position.copy(m.userData[k].userData.home); m.userData[k].visible = true; }
-    this.#pose(m, 0); this.renderer.toneMappingExposure = 1.8; this.renderer.render(this.scene, this.camera);
-    const url = c.toDataURL('image/webp', 0.9);
+    this.sun.castShadow = true; this.#pose(m, 0); this.renderer.toneMappingExposure = 1.8; this.renderer.render(this.scene, this.camera);
+    const url = c.toDataURL('image/webp', 0.84);
     this.renderer.setSize(w, h, false); this.camera.aspect = asp; this.setWeapon(shown, skinNow); this.equipAt = at; this.reloadAt = re; this.chest.visible = wasChest;
     this.resize();
     return url;
@@ -189,15 +208,3 @@ export class GunView {
 let shared = null;
 /** 描画器は1つだけ作り、画面の間で移して使う(スマホではWebGLを複数持つと重い)。 */
 export const gunView = () => (shared ??= new GunView());
-const thumbs = new Map();
-let queue = Promise.resolve();
-/** 画像をimgに入れる。まとめて描くと画面が固まるので、1コマに1枚ずつ描く。 */
-export function setThumbnail(img, id, skin = 'standard') {
-  const key = `${id}|${skin}`; img.dataset.key = key; img.alt = '';
-  if (thumbs.has(key)) { img.src = thumbs.get(key); return; }
-  queue = queue.then(() => gunView().ready).then(() => new Promise((r) => requestAnimationFrame(r))).then(() => {
-    if (img.dataset.key !== key) return;
-    if (!thumbs.has(key)) thumbs.set(key, gunView().thumbnail(id, skin));
-    img.src = thumbs.get(key);
-  });
-}

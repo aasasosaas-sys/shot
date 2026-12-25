@@ -124,6 +124,7 @@
 
 ```bash
 npm test
+node tools/bake-thumbs.cjs   # 武器や見た目を変えたら、一覧の画像を作り直す(要Playwright)
 python3 -m http.server 8000
 ```
 

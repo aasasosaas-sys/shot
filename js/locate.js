@@ -21,12 +21,15 @@ export class Locator {
   constructor(use = {}, tuning = {}) { this.use = { geometry: true, mutual: true, ...use }; this.k = { ...TUNING, ...tuning }; this.reset([]); }
 
   reset(ids, yawSd = this.k.yawSd) {
-    this.ids = ids;
+    this.ids = ids; this.gone = new Set();
     const N = this.N = ids.length * 3;
     this.X = new Float64Array(N); // 人ごとに x, y, 向きのずれ
     this.P = Array.from({ length: N }, (_, i) => { const r = new Float64Array(N); r[i] = (i % 3 === 2 ? yawSd : this.k.startSd) ** 2; return r; });
     this.phones = new Map(ids.map((id) => [id, { tracks: [], boxes: [], heading: null, time: -Infinity }]));
   }
+
+  /** 途中で抜けた人を候補から外す。 */
+  leave(id) { this.gone.add(id); }
 
   /** idの人がmetersだけ歩いた(方向は不明)。 */
   walked(id, meters) {
@@ -79,8 +82,8 @@ export class Locator {
    */
   observe(from, boxes, heading, now) {
     const me = this.phones.get(from), p = this.ids.indexOf(from) * 3;
-    if (!me) return boxes;
-    const ids = this.ids.filter((id) => id !== from), free = me.tracks.filter((t) => now - t.time < 700);
+    if (!me || this.gone.has(from)) return boxes;
+    const ids = this.ids.filter((id) => id !== from && !this.gone.has(id)), free = me.tracks.filter((t) => now - t.time < 700);
     const tracks = boxes.map((b) => {
       let k = -1, best = 1;
       free.forEach((t, i) => { const v = Math.abs(wrap(t.bearing - b.bearing)) / 0.16 + Math.abs(Math.log(t.dist / b.dist)) / 1.4; if (v < best) { best = v; k = i; } });

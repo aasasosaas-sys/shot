@@ -10,11 +10,13 @@ export class Vision {
     this.zoom = 1;
     this.readColors = false; // 3人以上のときだけ服の色を読む
     this.result = { boxes: [], time: -Infinity, zoom: 1 };
-    this.canvas = Object.assign(document.createElement('canvas'), { width: INPUT, height: INPUT });
-    this.ctx = this.canvas.getContext('2d', { willReadFrequently: true });
+    // 色を読むときだけ、読み出しの速いキャンバスを使う。ふだんはGPUに置いたまま渡すほうが軽い
+    const surface = (o) => Object.assign(document.createElement('canvas'), { width: INPUT, height: INPUT }).getContext('2d', o);
+    this.ctxs = { read: surface({ willReadFrequently: true }), plain: surface() };
+    this.ctx = this.ctxs.plain;
     this.latency = 100; // 撮影から検出結果が届くまでの平均(ms)
     this.busy = false;
-    this.running = false;
+    this.running = null;
   }
 
   async openCamera() {
@@ -44,7 +46,7 @@ export class Vision {
         else if (data.type === 'error') fail(data.message);
         else {
           // canvasには判定に使った画像がまだ残っているので、同じ瞬間の服の色を読める
-          if (this.readColors) for (const b of data.boxes) b.sig = readSignature(this.ctx, b);
+          if (this.ctx === this.ctxs.read) for (const b of data.boxes) b.sig = readSignature(this.ctx, b);
           this.result = data; this.busy = false;
           this.latency += (performance.now() - data.time - this.latency) * 0.3;
         }
@@ -54,28 +56,37 @@ export class Vision {
     return this.ready;
   }
 
+  /** 使わない間はカメラを止める(電池と、カメラ使用中の表示のため)。 */
+  closeCamera() {
+    this.stream?.getTracks().forEach((t) => t.stop());
+    this.stream = null; this.video.srcObject = null;
+  }
+
   start() {
     if (this.running) return;
-    this.running = true;
+    const run = this.running = {}; // 止めてすぐ始めても、二重に動かない
+    let last = 0;
     const tick = async () => {
-      if (!this.running) return;
+      if (this.running !== run) return;
       const { video } = this;
-      if (!this.busy && video.videoWidth && !document.hidden) {
+      // 速い端末でも1秒に20回まで。それ以上は電池と熱の無駄になる
+      if (!this.busy && performance.now() - last > 48 && video.videoWidth && !document.hidden) {
         this.busy = true;
         const zoom = this.zoom;
-        const time = performance.now();
+        const time = last = performance.now();
         const side = Math.min(video.videoWidth, video.videoHeight) / zoom;
         try {
+          this.ctx = this.readColors ? this.ctxs.read : this.ctxs.plain;
           this.ctx.drawImage(video, (video.videoWidth - side) / 2, (video.videoHeight - side) / 2, side, side, 0, 0, INPUT, INPUT);
-          const bitmap = await createImageBitmap(this.canvas);
+          const bitmap = await createImageBitmap(this.ctx.canvas);
           this.worker.postMessage({ type: 'frame', bitmap, time, zoom }, [bitmap]);
         } catch { this.busy = false; }
       }
-      setTimeout(tick, 30);
+      setTimeout(tick, 12);
     };
     tick();
   }
-  stop() { this.running = false; }
+  stop() { this.running = null; }
 
   /** 直近の検出結果。ズームを切り替えた直後の古い座標は使わない。 */
   fresh() {

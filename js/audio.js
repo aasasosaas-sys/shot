@@ -2,8 +2,10 @@
 let ctx, noise;
 
 export function unlockAudio() {
-  ctx ??= new (window.AudioContext ?? window.webkitAudioContext)();
-  ctx.resume();
+  const Context = window.AudioContext ?? window.webkitAudioContext;
+  if (!Context) return;
+  ctx ??= new Context();
+  if (ctx.state !== 'running') ctx.resume().catch(() => {});
   if (noise) return;
   noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
   const d = noise.getChannelData(0);

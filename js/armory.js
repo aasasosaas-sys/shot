@@ -1,13 +1,14 @@
 // ホームの展示台と、武器庫(装備・見た目・宝箱・ガチャ)。
 import { WEAPONS, BASE_WEAPONS, weaponStats } from './rules.js';
 import { SKINS, CHEST_WEAPONS, RARITY, PRICE, PRICE_TEN, PITY, DECK_MAX, restore, draw, toggleDeck, equipSlot } from './collection.js';
-import { gunView, setThumbnail } from './gun.js';
+import { setThumbnail, thumbUrl } from './thumbs.js';
 import { sfx, unlockAudio } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
 const KEY = 'arsabage.collection';
 let data = restore((() => { try { return localStorage.getItem(KEY); } catch { return null; } })());
-let staged = false, busy = false, shown = data.loadout[0], slot = 0, tab = 'gear';
+let view = null, loading = null; // 3Dの銃。画面が出てから読み込む
+let staged = null, busy = false, shown = data.loadout[0], slot = 0, tab = 'gear';
 
 function save(next) {
   data = next;
@@ -34,32 +35,49 @@ function card({ name, weapon, skin, rarity, sub, on = false, locked = false, bad
 }
 
 /* ---------- 展示台 ---------- */
+/** 3Dの表示器を読み込む。1つだけ作り、画面の間で移して使う(スマホではWebGLを複数持つと重い)。 */
+export const loadGun = () => (loading ??= Promise.all([import('./gun.js'), document.fonts?.load('600 40px "Saira Condensed"').catch(() => {})]).then(async ([m]) => { const v = m.gunView(); await v.ready; v.setWeapon(...current); await v.compile(); return (view = v); })
+  .catch((e) => { loading = null; console.error(e); throw new Error('銃の表示を読み込めませんでした。通信状況を確認して、もう一度お試しください。'); }));
+/** 3Dの準備ができるまでは、焼いてある画像を見せる。 */
+function display(weapon, skin) { $('stageStill').src = thumbUrl(weapon, skin); view?.setWeapon(weapon, skin); current = [weapon, skin]; }
+let current = ['rifle', 'standard'];
 function showStats(id) {
   $('stageStats').replaceChildren(...Object.entries(weaponStats(id)).map(([k, v]) => { const d = el('div'), bar = el('i'); bar.style.setProperty('--v', v); d.append(el('span', '', k), bar); return d; }));
 }
 function showOnStage() {
   const w = WEAPONS[shown], skin = SKINS[skinOf(shown)];
-  gunView().setWeapon(shown, skinOf(shown));
+  display(shown, skinOf(shown));
   $('stageName').textContent = w.name; $('stageSkin').textContent = skin.name;
   showStats(shown);
 }
 export function openStage() {
   if (staged) return;
-  staged = true;
-  gunView().mount($('stage'));
-  const frame = () => { if (!staged) return; gunView().renderStage(); requestAnimationFrame(frame); };
-  requestAnimationFrame(frame);
+  const run = staged = {};
+  const begin = () => loadGun().then((v) => {
+    if (staged !== run) return;
+    v.mount($('stage')); v.setWeapon(...current);
+    let first = true;
+    const frame = () => {
+      if (staged !== run) return;
+      requestAnimationFrame(frame);
+      if ($('stage').getBoundingClientRect().bottom < 0) return; // 画面の外に送られている間は描かない
+      v.renderStage();
+      if (first) { first = false; $('stageWrap').classList.add('ready'); }
+    };
+    requestAnimationFrame(frame);
+  }, () => { /* 画像のまま使える */ });
+  if (view) begin(); else setTimeout(begin, 150); // 先に画面を出す
 }
-export const closeStage = () => { staged = false; };
+export const closeStage = () => { staged = null; };
 {
   let x = null; const s = $('stage');
-  s.addEventListener('pointerdown', (e) => { x = e.clientX; gunView().held = true; try { s.setPointerCapture(e.pointerId); } catch { /* 合成イベント */ } });
-  s.addEventListener('pointermove', (e) => { if (x === null) return; const d = (e.clientX - x) * 0.011; x = e.clientX; gunView().turn -= d; gunView().drag = -d * 30; });
-  for (const t of ['pointerup', 'pointercancel']) s.addEventListener(t, () => { x = null; gunView().held = false; });
+  s.addEventListener('pointerdown', (e) => { x = e.clientX; if (view) view.held = true; try { s.setPointerCapture(e.pointerId); } catch { /* 合成イベント */ } });
+  s.addEventListener('pointermove', (e) => { if (x === null || !view) return; const d = (e.clientX - x) * 0.011; x = e.clientX; view.turn -= d; view.drag = -d * 30; });
+  for (const t of ['pointerup', 'pointercancel']) s.addEventListener(t, () => { x = null; if (view) view.held = false; });
 }
 
 export function openHome() {
-  shown = data.loadout[0]; openStage(); showOnStage();
+  view?.closeChest(); shown = data.loadout[0]; openStage(); showOnStage();
   $('slots').replaceChildren(...data.loadout.map((w, i) => {
     const b = card({ name: WEAPONS[w].name, weapon: w, skin: skinOf(w), sub: i ? 'サブ' : 'メイン' });
     b.onclick = () => $('toArmory').dispatchEvent(new CustomEvent('open', { detail: i }));
@@ -106,9 +124,11 @@ async function pull(count) {
   $('prizes').replaceChildren(); render();
   const order = ['N', 'R', 'SR', 'SSR'], best = result.results.reduce((a, r) => (order.indexOf(r.rarity) > order.indexOf(a.rarity) ? r : a));
   $('menu').dataset.reveal = best.rarity; // 一番良いものの色で展示台が光る
-  sfx.open(); gunView().openChest(1500);
+  sfx.open(); view?.openChest(1500);
   await new Promise((r) => setTimeout(r, 1750));
-  busy = false; gunView().closeChest();
+  busy = false;
+  if ($('armory').hidden) return; // 演出の途中で戻った
+  view?.closeChest();
   (order.indexOf(best.rarity) > 1 ? sfx.win : sfx.loot)();
   const show = (r) => { const [kind, name] = r.id.split(':'); return kind === 'skin' ? { weapon: data.loadout[0], skin: name, name: SKINS[name].name } : { weapon: name, skin: skinOf(name), name: WEAPONS[name].name }; };
   $('prizes').replaceChildren(...result.results.map((r, i) => {
@@ -117,13 +137,13 @@ async function pull(count) {
     return c;
   }));
   render(); stageItem(show(best));
-  setTimeout(() => { delete $('menu').dataset.reveal; }, 1600);
+  setTimeout(() => { if (!busy) delete $('menu').dataset.reveal; }, 1600);
 }
 /** 当たったものを展示台に飾る(装備は変えない)。 */
-function stageItem({ weapon, skin, name }) { showStats(weapon); gunView().setWeapon(weapon, skin); $('stageName').textContent = name; $('stageSkin').textContent = weapon === 'rifle' || SKINS[skin].name !== name ? SKINS[skin].name : WEAPONS[weapon].name; }
+function stageItem({ weapon, skin, name }) { showStats(weapon); display(weapon, skin); $('stageName').textContent = name; $('stageSkin').textContent = weapon === 'rifle' || SKINS[skin].name !== name ? SKINS[skin].name : WEAPONS[weapon].name; }
 
 $('draw1').onclick = () => pull(1);
 $('draw10').onclick = () => pull(10);
 $('odds').replaceChildren(...Object.entries(RARITY).map(([r, { odds }]) => { const s = el('span', `r-${r}`); s.append(el('b', '', r), `${odds}%`); return s; }));
-addEventListener('resize', () => { if (staged) gunView().resize(); });
+addEventListener('resize', () => { if (staged) view?.resize(); });
 save(data);

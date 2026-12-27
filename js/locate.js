@@ -2,6 +2,7 @@
 // その位置と、お互いの視線・服装を合わせて、カメラに映った人が誰かを決める。
 // 拡張カルマンフィルタ1つに、全員の位置(x右, y前, m)と向きセンサーのずれをまとめて持つ。
 // 角度は時計回りのラジアンで、整列したときの正面が0。
+import { seenHeight } from './rules.js';
 export const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 export const TUNING = {
@@ -151,7 +152,7 @@ export class Locator {
 const FOCAL = 1.34; // 画面短辺を1としたときの焦点距離
 export function sight(box, zoom) {
   const f = FOCAL * zoom, whole = box.y > 0.02 && box.y + box.h < 0.98;
-  const dist = whole ? (1.6 * f) / box.h : (0.55 * f) / box.w; // 体が切れているときは肩幅で
+  const dist = whole ? (seenHeight(box) * f) / box.h : (0.7 * f) / box.w; // 体が切れているときは、スマホを構えた幅で
   return { offset: Math.atan((box.x + box.w / 2 - 0.5) / f), dist: Math.min(25, Math.max(0.5, dist)) };
 }
 

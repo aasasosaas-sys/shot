@@ -215,3 +215,4 @@ body:not(.live) #view,body:not(.live) #cam,body:not(.live) #gun{visibility:hidde
 @media (prefers-reduced-motion:reduce){#hype>div,#reportStats div{animation-duration:.01s;animation-delay:0s}#hype>div{animation:none!important}}
 .linked #linkFire.on{background:var(--hot);color:var(--ink)}
 @media (orientation:landscape){#faceScan{flex-direction:row;align-items:flex-end}#faceView{left:30%;right:26%;width:44%}#faceScan p{width:28%;align-self:center;padding:10px 12px}#faceScan div{flex-direction:column-reverse;width:24%}#faceScan button{padding:0 10px}}
+body.dimmed #watch::after{content:'省電力で画面を暗くしています。動作は続いています。触ると戻ります';position:fixed;inset:0;z-index:9;display:grid;place-items:center;background:#000;color:#777;font-size:14px;text-align:center;padding:20px}

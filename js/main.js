@@ -19,6 +19,7 @@ import { REWARD, SKINS } from './collection.js';
 import { Eyes } from './eyes.js';
 import { Crowd } from './crowd.js';
 import { SURE, plausible, strangers } from './judge.js';
+import { detectGap, CAMERA_FPS, IDLE_FPS, REST_AFTER } from './power.js';
 import { Watch, colorOf } from './watch.js';
 import { drawMap } from './radar.js';
 import { scanQr } from './scan.js';
@@ -69,6 +70,20 @@ const later = (fn, ms) => { const e = epoch; timers.push(setTimeout(() => { if (
 const watch = new Watch(S, vision, (m) => net.send('p0', m));
 const clearTimers = () => { timers.forEach(clearTimeout); timers = []; };
 
+/* ---------- 電池 ---------- */
+vision.gap = () => detectGap({ role: S.role, phase: S.phase, alive: S.hp > 0, acting: S.firing || S.aiming, seen: vision.result.boxes.length > 0 && performance.now() - vision.result.time < 1500, latency: vision.latency }, prefs.power);
+let restTimer = 0;
+/** 待ち時間が続いたら、カメラを休ませる。 */
+function restCamera() {
+  clearTimeout(restTimer); const idle = () => ['host', 'guest'].includes(S.role) && ['lobby', 'over'].includes(S.phase) && !faceStop && !starting;
+  restTimer = setTimeout(() => { if (idle()) vision.rest(IDLE_FPS, idle); }, REST_AFTER);
+}
+/** 対戦や登録の前に、カメラを元に戻す。 */
+function wakeCamera() {
+  clearTimeout(restTimer); const fps = vision.fps = CAMERA_FPS[prefs.power];
+  return vision.openCamera(prefs.camera).then(() => { if (!S.role && !starting && !stopQr) vision.closeCamera(); else vision.setRate(fps); }, (e) => { message(e.message); if (inMatch()) banner('カメラが開けません', e.message); });
+}
+
 /* ---------- メニュー ---------- */
 $('name').value = store.get('name') ?? '';
 $('cpu').checked = store.get('cpu') === '1';
@@ -111,7 +126,7 @@ async function prepare(full = false, gunToo = true) {
   message();
   S.myName = cleanName($('name').value);
   store.set('name', $('name').value.trim());
-  await vision.setWide(!gunToo);
+  await vision.setWide(!gunToo); vision.fps = gunToo ? CAMERA_FPS[prefs.power] : 15; // 置いておくカメラ役は、コマ数がいらない
   if (!gunToo) { await vision.openCamera(prefs.camera); return; }
   S.slots = loadout(); S.weapon = S.baseWeapon = S.slots[0];
   const gun = loadGun();
@@ -304,7 +319,7 @@ function enterLobby() {
   renderInvite();
   loadModel();
   renderLobby();
-  keepAwake();
+  keepAwake(); restCamera();
 }
 const inviteUrl = () => `${location.origin}${location.pathname}${location.search}#room=${S.code}`;
 function renderInvite() {
@@ -418,13 +433,13 @@ function startScan(id) {
   document.body.classList.add('live'); document.body.classList.add('scanning');
   $('scanName').textContent = `${player(id).name}さんの服を登録`;
   $('scanGo').textContent = 'この服で登録';
-  vision.readColors = true; vision.start();
+  wakeCamera(); vision.readColors = true; vision.start();
   startLoop();
 }
 function endScan(text = '') {
   document.body.classList.remove('scanning');
   vision.stop(); S.phase = 'lobby'; S.scanId = null;
-  show('lobby'); renderLobby(); message(text);
+  show('lobby'); renderLobby(); message(text); restCamera();
 }
 $('scanCancel').onclick = () => endScan();
 $('scanGo').onclick = () => { scanSamples = []; $('scanGo').textContent = '登録中…'; $('scanGo').disabled = true; };
@@ -455,7 +470,7 @@ function startFace() {
   const v = $('faceView'); let live = true, stream = null;
   message(); $('menu').hidden = true; $('faceScan').hidden = false; $('faceHint').textContent = ''; $('faceGo').disabled = false; $('faceGo').textContent = '登録する';
   vision.closeCamera(); // 前と後ろのカメラを同時に使えない端末がある
-  faceStop = () => { live = false; faceStop = null; stream?.getTracks().forEach((t) => t.stop()); v.srcObject = null; $('faceScan').hidden = true; if (S.role) { $('menu').hidden = false; vision.openCamera(prefs.camera).catch((e) => message(e.message)); } };
+  faceStop = () => { live = false; faceStop = null; stream?.getTracks().forEach((t) => t.stop()); v.srcObject = null; $('faceScan').hidden = true; if (S.role) { $('menu').hidden = false; restCamera(); } }; // 後ろのカメラは、対戦が始まるときに開く
   navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } } }).then((s) => { if (!live) { s.getTracks().forEach((t) => t.stop()); return; } stream = s; v.srcObject = s; return v.play(); }).catch(() => { if (live) { faceStop(); message('前面カメラを開けませんでした。カメラの許可を確認してください。'); } });
   $('faceGo').onclick = async () => {
     $('faceGo').disabled = true; $('faceGo').textContent = '準備中…';
@@ -545,7 +560,7 @@ function abortMatch(text) {
 }
 function toLobby(text) {
   clearTimers(); document.body.classList.remove('scanning'); S.phase = 'lobby'; S.firing = false; S.opening = 0; setAim(false); vision.stop(); stopView();
-  show('lobby'); renderLobby(); message(text);
+  show('lobby'); renderLobby(); message(text); restCamera();
 }
 
 /** 対戦が始まる瞬間に入ってきた人。終わってから部屋に加える。 */
@@ -765,7 +780,7 @@ function showResult(m) {
   if (m.winner !== null) { (won ? sfx.win : sfx.lose)(); haptic(won ? 'win' : 'lose'); }
   if (m.matchOver) { earn(REWARD.match + (won ? REWARD.win : 0)); hype.gain(XP.match + (won ? XP.win : 0)); hype.mission('match'); }
   if (m.matchOver) later(() => {
-    S.phase = 'over'; vision.stop(); stopView(); show('lobby');
+    S.phase = 'over'; vision.stop(); stopView(); show('lobby'); restCamera();
     $('lobbyTitle').textContent = won ? '勝ち!' : `${sideName(m.winner)}の勝ち`;
     const rows = S.players.map((p) => ({ name: p.name, me: p.id === S.myId, kills: 0, deaths: 0, ...S.tally[p.id] })).sort((a, b) => b.kills - a.kills || a.deaths - b.deaths); if (rows[0]?.kills) rows[0].mvp = true;
     hype.showReport(won, rows); renderLobby(); scrollTo(0, 0);
@@ -779,7 +794,7 @@ function enterGame() {
   gunView.mount($('gun'));
   gunView.prepare([...S.slots, ...deck()].map((id) => [id, skinOf(id)]));
   vision.setWide(false); vision.readColors = S.players.length > 2;
-  if (!S.drill) { startView(); vision.start(); } // 的やゾンビには人物検出を使わない
+  if (!S.drill) { wakeCamera(); startView(); vision.start(); } // 的やゾンビには人物検出を使わない
   startLoop();
 }
 function resetRound() {
@@ -947,7 +962,7 @@ const follower = new Follower(), small = { at: -Infinity, cost: 0, n: 0, ctx: nu
 const flat = (b, z) => ({ x: 0.5 + (b.x - 0.5) / z, y: 0.5 + (b.y - 0.5) / z, w: b.w / z, h: b.h / z });
 function grabSmall() {
   const image = vision.source() ?? $('cam'), w = image.videoWidth ?? image.width, h = image.videoHeight ?? image.height, side = Math.min(w, h), shown = eye.shown;
-  if (!side || shown - small.at < 30 || small.cost > 5) return false;
+  if (!side || shown - small.at < 30 || small.cost > 5 || !vision.result.boxes.length || performance.now() - vision.result.time > 1500) return false; // だれも見えていない間は読まない
   const t = performance.now(); small.at = shown;
   small.ctx ??= Object.assign(document.createElement('canvas'), { width: SIZE, height: SIZE }).getContext('2d', { willReadFrequently: true });
   small.ctx.drawImage(image, (w - side) / 2, (h - side) / 2, side, side, 0, 0, SIZE, SIZE); follower.push(gray(small.ctx.getImageData(0, 0, SIZE, SIZE).data), shown);
@@ -1156,11 +1171,12 @@ function drawBrackets(box, lock, label) {
 }
 let looping = false;
 function startLoop() { if (!looping) { looping = true; requestAnimationFrame(loop); } }
+let loopedAt = 0;
 function loop() {
   if (S.phase !== 'scan' && $('hud').hidden) { looping = false; return; }
   requestAnimationFrame(loop); // 先に予約する。途中で失敗しても画面が固まらない
   if (S.phase === 'scan') { tickScan(); return; }
-  const now = performance.now();
+  const now = performance.now(); if (now - loopedAt < 10) return; loopedAt = now; // 120Hzの画面でも60回まで
   if (S.reloading && now >= S.reloading) { S.reloading = 0; S.ammo[S.weapon] = WEAPONS[S.weapon].mag; haptic('reload'); renderHud(); }
   if (S.drill) tickDrill(now); else tickChest(now);
   if (S.role) tickKick(now);
@@ -1200,10 +1216,11 @@ addEventListener('resize', () => { if (!$('hud').hidden) gunView?.resize(); });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { S.firing = false; S.burstLeft = 0; return; }
   if (!S.role && !stopQr) return;
+  if (S.role !== 'cam' && !stopQr && !vision.stream) { voice.revive().catch(() => {}); unlockAudio(); keepAwake(); return; } // 休ませている間は開かない
   voice.revive().catch(() => {});
   unlockAudio(); keepAwake(); // 電話などから戻ると、音もカメラも止まっていることがある
   vision.openCamera(prefs.camera).then(() => $('cam').play()).catch((e) => { if (!$('lobby').hidden) message(e.message); });
 });
 openHome(); hype.renderRank();
 setupInstall();
-if (params.has('debug')) window.__game = { S, faces, faceMemory, people, eyes, watch, hype, hearEye, relay, vision, net, locator, voice, training };
+if (params.has('debug')) window.__game = { small, S, faces, faceMemory, people, eyes, watch, hype, hearEye, relay, vision, net, locator, voice, training };

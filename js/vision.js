@@ -1,5 +1,5 @@
 // カメラと人物検出。
-import { DETECTION_MAX_AGE_MS } from './rules.js';
+import { freshFor } from './judge.js';
 import { standalone, isApple, browserName } from './browser.js';
 import { readSignature } from './identity.js';
 import { mergeBoxes } from './field.js';
@@ -129,9 +129,7 @@ export class Vision {
   /** 直近の検出結果。ズームを切り替えた直後の古い座標は使わない。 */
   fresh() {
     const r = this.result;
-    // 遅い端末では次の結果が届くまで有効にする
-    const maxAge = Math.min(1500, Math.max(DETECTION_MAX_AGE_MS, this.latency * 2.5));
-    return performance.now() - r.time < maxAge && r.zoom === this.zoom ? r.boxes : [];
+    return performance.now() - r.time < freshFor(this.latency) && r.zoom === this.zoom ? r.boxes : [];
   }
 
   /** 検出枠(切り出し座標)を画面座標に直す。 */

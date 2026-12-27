@@ -68,14 +68,21 @@ export class Training {
   async load(gun) { this.gun = gun; const { DrillView } = await import('./view/drill.js'); this.view ??= new DrillView(gun.scene.environment); }
   begin(kind) {
     this.drill = kind === 'zombie' ? new Horde() : new Range({ dist: Number(chosen('dist')), aim: chosen('aim') });
-    this.#paid = false; this.pose.onFrame = (video, now) => this.backdrop.draw(video, now); this.view.prepare(this.drill, this.gun.renderer); this.gun.world = this.view;
+    this.#paid = false; this.kick = [0, 0]; this.pose.onFrame = (video, now) => this.backdrop.draw(video, now); this.view.prepare(this.drill, this.gun.renderer); this.gun.world = this.view;
   }
   go() { if (this.drill.kind === 'zombie') this.drill.all = this.pose.moves; }
   get eye() { return [this.pose.x, EYE, 0]; }
+  kick = [0, 0]; // 反動で照準がずれている角度(右, 上)
+  /** 照準の向き。 */
+  get aim() {
+    const f = this.pose.forward, [a, b] = this.kick; if (!a && !b) return f;
+    const n = Math.hypot(f[0], f[2]) || 1, right = [-f[2] / n, 0, f[0] / n], up = [right[1] * f[2] - right[2] * f[1], right[2] * f[0] - right[0] * f[2], right[0] * f[1] - right[1] * f[0]];
+    const d = f.map((v, i) => v + right[i] * Math.tan(a) + up[i] * Math.tan(b)), l = Math.hypot(...d); return d.map((v) => v / l);
+  }
   /** 照準の先に何かいるか。 */
-  aimed(weapon) { if (this.drill.over) return false; return this.drill.find(this.eye, this.pose.forward, weapon) !== null; }
+  aimed(weapon) { if (this.drill.over) return false; return this.drill.find(this.eye, this.aim, weapon) !== null; }
   shoot(weapon) {
-    const hit = this.drill.shoot(this.eye, this.pose.forward, weapon);
+    const hit = this.drill.shoot(this.eye, this.aim, weapon);
     if (hit) {
       const zombie = this.drill.kind === 'zombie';
       this.view.burst(hit.at, hit.killed ? 14 : 6, zombie ? ['#46523a', '#2d1a16', '#6d7458'] : ORB, { size: zombie ? 0.028 : 0.05 * Math.sqrt(this.drill.dist / 5), speed: zombie ? 1.1 : 2.4 });

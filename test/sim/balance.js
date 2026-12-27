@@ -1,6 +1,6 @@
 // 武器どうしの撃ち合いを模擬して、強さの偏りを調べる。照準の揺れ方は仮定で、実測ではない。
 // 使い方: node test/sim/balance.js
-import { WEAPONS, MAX_HP, damageFor } from '../../js/rules.js';
+import { WEAPONS, MAX_HP, damageFor, addRecoil, easeRecoil } from '../../js/rules.js';
 
 export function rng(seed) { return () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 // size: 画面に対する身長、sway: 体の幅を1としたときの照準のぶれ
@@ -11,19 +11,27 @@ function shooter(id, range, random) {
   const w = WEAPONS[id], gauss = () => Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random());
   const sway = range.sway / Math.sqrt(w.zoom), keep = Math.exp(-STEP / 350), push = sway * Math.sqrt(1 - keep * keep);
   let x = gauss() * sway, y = gauss(), next = 250 + random() * 250 + (w.spin ?? 0), ammo = w.mag, left = 0, waited = 0;
+  const kick = { x: 0, y: 0 }, flying = [], HOLD = 0.5; // 反動の半分は、手で抑え込めるとみなす
   return (t) => {
     x = x * keep + gauss() * push; y = y * keep + gauss() * Math.sqrt(1 - keep * keep);
-    if (t < next || ammo <= 0) return 0;
+    easeRecoil(kick, STEP / 1000);
+    const px = x + (kick.x * HOLD) / (range.size * 0.4), py = y + (kick.y * HOLD) / (range.size * 0.31), landed = flying.length && flying[0] <= t ? (flying.shift(), judge(px, py)) : 0;
+    if (t < next || ammo <= 0) return landed;
     const reach = 0.5 + w.tolerance;
     // 単発の武器は、合ったと思ってから撃つ(最大0.6秒待つ)
-    if (!w.auto && !left && Math.abs(x) > reach * 0.9 && (waited += STEP) < 600) return 0;
+    if (!w.auto && !left && (Math.abs(px) > reach * 0.9 || kick.y > w.recoil[0] * 0.5) && (waited += STEP) < 600) return landed;
     waited = 0; ammo--;
     if (w.burst) left = (left || w.burst) - 1;
     next = t + (w.burst && !left ? w.rest : w.interval) + (w.auto || left ? 0 : 40 + random() * 60);
     if (!ammo) { if (w.limited) { ammo = 0; next = Infinity; } else { ammo = w.mag; left = 0; next = t + w.reload + 250; } }
-    if (Math.abs(x) > reach) return 0;
-    return damageFor(id, Math.abs(x) < 0.3 && y > 1.1 ? 'head' : 'body', range.size);
+    addRecoil(kick, id, random, 0.8);
+    if (w.flight) { flying.push(t + w.flight); return landed; }
+    return landed + judge(px, py);
   };
+  function judge(px, py) {
+    if (Math.abs(px) > 0.5 + w.tolerance || (py > 1.7 && y <= 1.7)) return 0; // 反動で頭の上を抜けた
+    return damageFor(id, Math.abs(px) < 0.3 && py > 1.1 ? 'head' : 'body', range.size);
+  }
 }
 /** aがbに勝つ割合。引き分けは半分。限定武器を撃ち切ったらライフルに戻る。 */
 export function duel(a, b, range, n, random) {
@@ -44,7 +52,7 @@ export function killsPerMag(id, n, random) {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const random = rng(1), base = Object.keys(WEAPONS).filter((id) => !WEAPONS[id].limited), pct = (v) => `${Math.round(v * 100)}%`.padStart(5);
-  console.log('最初からの武器4種を相手にした平均勝率(近い / 中間 / 遠い / 平均)と、限定武器1丁で倒せる人数');
+  console.log('最初からの武器を相手にした平均勝率(近い / 中間 / 遠い / 平均)と、限定武器1丁で倒せる人数');
   for (const id of Object.keys(WEAPONS)) {
     const foes = base.filter((b) => b !== id), r = Object.values(RANGES).map((g) => foes.reduce((s, f) => s + duel(id, f, g, 500, random), 0) / foes.length);
     console.log(id.padEnd(9), r.map(pct).join(' '), '|', pct(r.reduce((a, b) => a + b) / 3), WEAPONS[id].limited ? `  ${killsPerMag(id, 400, random).toFixed(1)}人` : '');

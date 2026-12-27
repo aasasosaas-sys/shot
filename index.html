@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#121416">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="description" content="スマホのカメラで相手を狙って撃ち合う、2〜8人対戦のARサバゲー。アプリのインストール不要。">
+<meta name="description" content="スマホのカメラで相手を狙って撃ち合う、2〜12人対戦のARサバゲー。アプリのインストール不要。">
 <title>ARサバゲー | スマホで対戦</title>
 <meta name="apple-mobile-web-app-title" content="ARサバゲー">
 <link rel="icon" type="image/png" sizes="48x48" href="assets/icon-48.png">
@@ -29,9 +29,30 @@
   <div><button id="scanCancel">やめる</button><button id="scanGo">この服で登録</button></div>
 </div>
 
+<div id="qrScan" hidden>
+  <p><strong>招待のQRコードを映してください</strong><span id="qrHint" role="status"></span></p>
+  <i aria-hidden="true"></i>
+  <button id="qrCancel">やめる</button>
+</div>
+
+<div id="watch" hidden>
+  <canvas id="watchView"></canvas>
+  <div id="watchHurt"></div>
+  <div id="watchTop"><div><strong id="watchState" role="status"></strong><span id="watchScore"></span></div><b id="watchCount"></b></div>
+  <canvas id="watchMap" hidden></canvas>
+  <div id="linkCross"><i></i><i></i><i></i><i></i><div id="linkDamage" aria-hidden="true"></div></div>
+  <div id="linkBar"><b id="linkHp">100</b><span id="linkAmmo"></span></div>
+  <button id="linkFire" class="pad">FIRE</button>
+  <div id="watchSet">
+    <p id="watchHint"></p>
+    <div><select id="watchPlace" aria-label="このスマホの置き方"></select><button id="watchZero">向きをそろえた</button><button id="watchLeave">やめる</button></div>
+  </div>
+</div>
+
 <div id="lineup" hidden>
   <strong>整列</strong>
-  <p>全員で横一列に並び、<b>同じ方向の同じ目印</b>にスマホのカメラを向けて押してください。ここを基準に、全員の位置を計算します。</p>
+  <p id="lineText"></p>
+  <ol id="lineOrder" hidden></ol>
   <button id="aligned">向きを合わせた</button><span id="alignedCount"></span>
 </div>
 
@@ -41,6 +62,9 @@
   <div id="marker"></div>
   <div id="damage" aria-hidden="true"></div>
   <div id="hurt"></div>
+  <div id="glow"></div>
+  <div id="hype"></div>
+  <canvas id="radar" hidden></canvas>
 
   <div class="top">
     <div id="score"><span id="myName"></span><b id="myScore">0</b><b id="foeScore">0</b><span id="foeName"></span></div>
@@ -84,15 +108,22 @@
   </div>
 
   <section id="home">
-    <p class="lead">カメラに映った相手の体が、そのまま的になる。スマホだけで2人から8人まで。</p>
+    <p class="lead">カメラに映った相手の体が、そのまま的になる。スマホだけで2人から12人まで。</p>
     <div id="slots"></div>
     <button id="toArmory">武器庫とガチャ</button>
     <label class="field"><span>名前</span><input id="name" maxlength="12" autocomplete="off" placeholder="プレイヤー"></label>
     <button id="create" class="main">部屋を作る</button>
     <form id="joinForm">
       <input id="code" aria-label="部屋コード" placeholder="部屋コード6文字" autocomplete="off" autocapitalize="characters" spellcheck="false">
-      <button>参加する</button>
+      <button id="joinGo">参加する</button>
+      <button type="button" id="scanQr">QRコードを読み取る</button>
+      <button type="button" id="joinCam">カメラ役で参加する</button>
     </form>
+    <div id="rank">
+      <div id="rankBar"><span>レベル</span><b id="rankLevel">1</b><i></i><small id="rankNeed"></small></div>
+      <button id="gift" hidden></button>
+      <ul id="missions" aria-label="今日の目標"></ul>
+    </div>
     <button id="practice" class="quiet">1人で練習する(エイム・ゾンビ)</button>
     <button id="install">ホーム画面にアプリとして追加</button>
     <p id="installHelp" role="status"></p>
@@ -104,10 +135,12 @@
         <li>約30m歩くごとに宝箱が1つ手に入ります。右上のボタンで開けると、装備か、武器庫で選んだ限定武器が出ます。開けている間は撃てません。</li>
         <li>部屋で「ボイスチャットに参加」を押すと、離れても話せます。対戦中は左上のマイクで入り切り。チーム戦の間は味方にだけ聞こえます。近くにいるときはイヤホンを使うと、音が回りにくくなります。</li>
         <li>HPが0になるとラウンド終了。先に決めた本数を取ったほうの勝ちです。</li>
-        <li>1対1では、映った人は全員「相手」と判定されます。3人以上では、位置の逆算と服装で見分けます。違う色の上着や目印があると、より正確です。ほかの人が映らない場所で遊んでください。</li>
+        <li>1対1では、映った人は全員「相手」と判定されます。3人以上では、位置の逆算と服装で見分けます。違う色の上着や目印があると、より正確です。</li>
+        <li>余ったスマホは「カメラ役で参加する」で監視カメラにできます。高い所に置くと、全員の位置を上から計算します。横に並べて広角にしたり、自分のスマホに横づけして視野を広げたりもできます。</li>
+        <li>撃つと反動で照準がはね上がります。連射は短く区切ると当たります。ほかの人が映らない場所で遊んでください。</li>
       </ul>
     </details>
-    <p class="note">画面を見ながら走ると危険です。道路、階段、人混みでは遊ばないでください。カメラ映像は端末の中だけで処理し、外に送りません。3人以上の対戦では、位置と服の色を表す数値だけを参加者に送ります。マイクはボイスチャットに参加したときだけ使い、声は参加者どうしで直接やり取りします。録音はしません。</p>
+    <p class="note">画面を見ながら走ると危険です。道路、階段、人混みでは遊ばないでください。カメラ映像は端末の中だけで処理し、外に送りません。3人以上の対戦やカメラ役では、位置と服の色を表す数値だけを参加者に送ります。QRコードから読むのは部屋コードだけです。マイクはボイスチャットに参加したときだけ使い、声は参加者どうしで直接やり取りします。録音はしません。</p>
   </section>
 
   <section id="armory" hidden>
@@ -116,7 +149,7 @@
     </div>
     <div data-pane="gear"><div id="slotPick"></div><div id="gearList" class="cards"></div></div>
     <div data-pane="skin" hidden><div class="row"><select id="skinWeapon" aria-label="見た目を変える武器"></select><span id="skinCount" class="count"></span></div><div id="skinList" class="cards"></div></div>
-    <div data-pane="chest" hidden><div class="row"><p class="note">選んだ武器だけが対戦中の宝箱から出ます。強力ですが、撃ち切ると消えます。</p><span id="deckCount" class="count"></span></div><p id="deckNote" role="status"></p><div id="deckList" class="cards"></div></div>
+    <div data-pane="chest" hidden><div class="row"><h3>装備</h3><span id="itemCount" class="count"></span></div><p class="note">選んだ装備だけが宝箱から出ます。絞るほど、欲しいものが出やすくなります。</p><p id="itemNote" role="status"></p><div id="itemList"></div><h3>限定武器</h3><div class="row"><p class="note">選んだ武器だけが対戦中の宝箱から出ます。強力ですが、撃ち切ると消えます。</p><span id="deckCount" class="count"></span></div><p id="deckNote" role="status"></p><div id="deckList" class="cards"></div></div>
     <div data-pane="gacha" hidden>
       <div class="pull"><button id="draw1" class="main">1回引く<small>100コイン</small></button><button id="draw10" class="main">10回引く<small>900コイン・R以上1つ確定</small></button></div>
       <div id="odds"></div>
@@ -185,6 +218,8 @@
       <h2>設定</h2>
       <fieldset id="camera"><legend>カメラの画質</legend></fieldset>
       <p class="note">端末やブラウザが対応する範囲で、選んだ画質に近づけます。4Kは電池の減りと発熱が増え、動きのなめらかさが下がることがあります。</p>
+      <fieldset id="detect"><legend>人を見つける精度</legend></fieldset>
+      <p class="note">高は、遠くの小さな人まで見つかる大きいモデルを使います(約12MBを読み込み、発熱と電池の減りが増えます)。遅い端末では自動で標準に戻ります。変更は次に部屋へ入ったときから効きます。</p>
       <fieldset id="quality"><legend>銃の画質</legend></fieldset>
       <p class="note">自動は、動きが遅い端末で画質を下げます。電池の減りや熱さが気になるときは軽量にしてください。人を見つける精度は変わりません。</p>
       <label class="slide"><span>効果音</span><input type="range" id="sfxVolume" min="0" max="1" step="0.05"><output></output></label>
@@ -204,13 +239,16 @@
   <section id="lobby" hidden>
     <div class="col">
       <h2 id="lobbyTitle"></h2>
+      <div id="report" hidden><dl id="reportStats"></dl><ul id="reportRows"></ul></div>
       <ul id="players"></ul>
+      <ul id="camList"></ul>
+      <p id="camNote" class="note">余ったスマホで同じQRを読み「カメラ役で参加する」を押すと、監視カメラになります。人数が多いときは2台を別々の角に置くのがおすすめです。</p>
       <p id="scanNote" class="note">3人以上では、全員の位置を端末どうしで逆算して、撃った相手を見分けます。ほかの人の「服を登録」から全身を映しておくと、さらに正確になります。同じ服の人は、帽子やタオルなどの目印をつけると見分けやすくなります。</p>
     </div>
     <div class="col">
       <div id="invite">
         <div id="qr"></div>
-        <div><p>相手のカメラでQRを読むか、コードを入力</p><output id="roomCode"></output><button id="share">招待リンクを送る</button></div>
+        <div><p>相手のアプリの「QRコードを読み取る」で読むか、コードを入力</p><output id="roomCode"></output><button id="share">招待リンクを送る</button></div>
       </div>
       <div id="voice"><button id="voiceJoin">ボイスチャットに参加</button><button id="voiceMic" hidden></button></div>
       <fieldset id="mode"><legend>対戦方法</legend>

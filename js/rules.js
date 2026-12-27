@@ -84,6 +84,8 @@ export function drawLoot(random, { hp, armor, special = null, radar = false }, d
   return pool.at(-1)[0];
 }
 /** アーマーが先に減り、余りがHPに届く。 */
+/** 頭に当たれば一撃で倒れる。アーマーは一度だけ防ぎ、代わりに全部壊れる。 */
+export const headshot = (hp, armor) => (armor > 0 ? { hp, armor: 0 } : { hp: 0, armor: 0 });
 export function applyDamage(hp, armor, dmg) {
   const blocked = Math.min(armor, dmg);
   return { hp: Math.max(0, hp - (dmg - blocked)), armor: armor - blocked };
@@ -91,6 +93,10 @@ export function applyDamage(hp, armor, dmg) {
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
+/** 枠に映っている部分の、実際の高さ(m)。頭だけ、上半身だけ、座っている人は、枠が横に広くなることから見当をつける。 */
+export const seenHeight = (b) => Math.min(1.6, (0.7 * b.h) / b.w);
+/** 枠のうち、頭とみなす上からの割合。隠れて頭や上半身しか見えていないほど大きい。 */
+export const headShare = (b) => clamp(0.256 / seenHeight(b), 0.16, 0.55);
 /**
  * 照準に重なっている人物を探す。atは照準の位置(ふだんは切り出し画像の中心。反動でずれる)。
  * boxes: [{x,y,w,h,score}] 切り出し画像に対する0〜1の座標。
@@ -100,13 +106,13 @@ export function findTarget(boxes, tolerance, zoom, [ax, ay] = [0.5, 0.5]) {
   let best = null;
   for (const b of boxes) {
     const pad = b.w * tolerance;
-    if (ax < b.x - pad || ax > b.x + b.w + pad || ay < b.y || ay > b.y + b.h) continue;
+    if (ax < b.x - pad || ax > b.x + b.w + pad || ay < b.y - b.h * headShare(b) * 0.3 || ay > b.y + b.h) continue; // 髪や帽子は枠から少しはみ出す
     if (!best || b.y + b.h > best.y + best.h + 0.03 || (Math.abs(b.y + b.h - best.y - best.h) <= 0.03 && b.score > best.score)) best = b; // 重なっているときは、足元が下にある手前の人に当たる
   }
   if (!best) return null;
   const topVisible = best.y > 0.015; // 上端が切れていると頭の位置が分からない
-  const inHead = topVisible && ay < best.y + best.h * 0.16 && Math.abs(ax - (best.x + best.w / 2)) < best.w * 0.3;
-  return { zone: inHead ? 'head' : 'body', size: clamp(best.h / zoom, 0, 1), box: best };
+  const inHead = topVisible && ay < best.y + best.h * headShare(best) && Math.abs(ax - (best.x + best.w / 2)) < best.w * 0.3;
+  return { zone: inHead ? 'head' : 'body', size: clamp((best.h * 1.6) / seenHeight(best) / zoom, 0, 1), box: best }; // 隠れていても、距離に合った威力にする
 }
 /** 爆風に巻き込まれる人。直撃した人(direct)は除く。奥や手前に離れている人には届かない。 */
 export function inBlast(boxes, blast, direct = null, [ax, ay] = [0.5, 0.5]) {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { findTarget, inBlast, addRecoil, easeRecoil, WEAPONS, damageFor, sidesAlive, startBlocker, normalizeCode, codeFromQr, makeCode, drawLoot, applyDamage } from '../js/rules.js';
+import { findTarget, inBlast, addRecoil, easeRecoil, WEAPONS, damageFor, sidesAlive, startBlocker, normalizeCode, codeFromQr, makeCode, drawLoot, applyDamage, headshot, headShare } from '../js/rules.js';
 
 const box = (x, y, w, h, score = 0.9) => ({ x, y, w, h, score });
 
@@ -21,7 +21,7 @@ test('ショットガンは判定が広いぶん遠いと弱い', () => {
 });
 test('反動で照準が上がり、時間で戻る', () => {
   const at = { x: 0, y: 0 }; for (let i = 0; i < 6; i++) addRecoil(at, 'rifle', () => 0.5); assert.ok(at.y > 0.05);
-  const b = [box(0.4, 0.44, 0.2, 0.5)]; assert.equal(findTarget(b, 0, 1, [0.5, 0.5 - at.y]), null); assert.ok(findTarget(b, 0, 1));
+  const b = [box(0.4, 0.47, 0.2, 0.5)]; assert.equal(findTarget(b, 0, 1, [0.5, 0.5 - at.y]), null); assert.ok(findTarget(b, 0, 1));
   easeRecoil(at, 2); assert.deepEqual(at, { x: 0, y: 0 }); assert.ok(Object.values(WEAPONS).every((w) => w.recoil.length === 2));
 });
 test('爆風は近くの人にも届くが、離れた人や奥の人には届かない', () => {
@@ -77,3 +77,12 @@ test('限定武器は選んだものだけが出て、所持中は重ねて出�
   assert.ok(got.has('weapon:lmg') && got.has('weapon:railgun') && !got.has('weapon:smg'));
   for (let r = 0; r < 1; r += 0.01) assert.ok(!drawLoot(() => r, { ...full, special: 'lmg' }, ['lmg']).startsWith('weapon'));
 });
+
+test('物陰から頭だけ出している人は、頭に当たる', () => {
+  // 実際の対戦で、机の箱から頭と腕だけが出ていたときの枠
+  const peek = { x: 0.39, y: 0.3, w: 0.19, h: 0.16, score: 0.4 }, cx = 0.485;
+  assert.equal(findTarget([peek], 0, 1, [cx, 0.36]).zone, 'head'); assert.equal(findTarget([peek], 0, 1, [cx, 0.285]).zone, 'head'); // 髪は枠から少し出る
+  assert.equal(findTarget([peek], 0, 1, [cx, 0.44]).zone, 'body'); assert.equal(findTarget([peek], 0, 1, [cx, 0.2]), null);
+  assert.equal(headShare({ w: 0.2, h: 0.6 }), 0.16); // 立っている人は今までどおり
+});
+test('頭は一撃。アーマーは一度だけ防いで壊れる', () => { assert.deepEqual(headshot(100, 0), { hp: 0, armor: 0 }); assert.deepEqual(headshot(100, 30), { hp: 100, armor: 0 }); });

@@ -3,7 +3,7 @@
 import { Locator, wrap } from '../../js/locate.js';
 import { lineup as lineUp, register } from '../../js/field.js';
 import { Crowd } from '../../js/crowd.js';
-import { verdict } from '../../js/judge.js';
+import { SURE } from '../../js/judge.js';
 
 function rng(seed) { return () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
@@ -73,12 +73,12 @@ export function trial({ tuning, noise = 1, seed, n = 4, size = 15, seconds = 120
       }
       // 手前の人に重なって隠れた人は映らない
       p.boxes = boxes.filter((b) => !boxes.some((o) => o !== b && o.dist < b.dist && Math.abs(o.off - b.off) < 0.04));
-      if (loc) { loc.walked(p.id, p.steps); if (crowd) for (const b of p.boxes) { const g = crowd.guess(p.id, b.bearing, b.dist); b.prior = g.p; b.none = g.none; b.out = verdict(g) === 'stranger'; } loc.observe(p.id, p.boxes.filter((b) => !b.out), p.yaw, t * 1000); p.since = (p.since ?? 0) + p.steps; if (crowd && step % 2 === 0) { const w = p.since; p.since = 0; crowd.phone(p.id, p.yaw, p.boxes.map((b) => ({ b: b.bearing, d: b.dist })), t * 1000, w); } }
+      if (loc) { loc.walked(p.id, p.steps); if (crowd) for (const b of p.boxes) { const g = crowd.guess(p.id, b.bearing, b.dist); b.prior = g.p; } loc.observe(p.id, p.boxes, p.yaw, t * 1000); p.since = (p.since ?? 0) + p.steps; if (crowd && step % 2 === 0) { const w = p.since; p.since = 0; crowd.phone(p.id, p.yaw, p.boxes.map((b) => ({ b: b.bearing, d: b.dist })), t * 1000, w); } }
       else for (const b of p.boxes) b.who = method.pick(b, p, ps, R);
       const aim = p.boxes.find((b) => Math.abs(b.off) < 0.05);
       if (aim && t > 8) {
         total++; if (aim.who === aim.truth) right++;
-        { const v = !crowd ? 'ok' : aim.out ? 'stranger' : verdict(aim), a = info.shots ??= { hit: 0, wrong: 0, hold: 0, stranger: 0 }; a[v === 'stranger' ? 'stranger' : v === 'unsure' || !aim.who ? 'hold' : aim.who === aim.truth ? 'hit' : 'wrong']++; }
+        { const a = info.shots ??= { hit: 0, wrong: 0, hold: 0 }; a[crowd && (aim.sure < SURE || !aim.who) ? 'hold' : aim.who === aim.truth ? 'hit' : 'wrong']++; }
         if (crowd) { const g = crowd.guess(p.id, aim.bearing, aim.dist), [w, v] = Object.entries(g.p).sort((a, b) => b[1] - a[1])[0]; (info.guess ??= []).push([w === aim.truth ? 1 : 0, v, aim.who === w ? 1 : 0, aim.who === aim.truth ? 1 : 0, Math.min(9, aim.margin ?? 0), aim.sure]); }
       }
     }

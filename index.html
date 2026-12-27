@@ -130,6 +130,7 @@
         <li>AIMで拡大。遠い相手には拡大したほうが当たりやすくなります。</li>
         <li>約30m歩くごとに宝箱が1つ手に入ります。右上のボタンで開けると、装備か、武器庫で選んだ限定武器が出ます。開けている間は撃てません。</li>
         <li>部屋で「ボイスチャットに参加」を押すと、離れても話せます。対戦中は左上のマイクで入り切り。チーム戦の間は味方にだけ聞こえます。近くにいるときはイヤホンを使うと、音が回りにくくなります。</li>
+        <li>頭に当たると一撃で倒れます(部屋で変えられます)。アーマーは一度だけ頭を守ります。</li>
         <li>HPが0になるとラウンド終了。先に決めた本数を取ったほうの勝ちです。</li>
         <li>監視カメラのない1対1では、映った人は全員「相手」と判定されます。3人以上では、位置の逆算と服装で見分けます。違う色の上着や目印があると、より正確です。</li>
         <li>余ったスマホは「カメラ役で参加する」で監視カメラにできます。全部のカメラの情報を合わせて、全員を追い続けます。別々の角度から見下ろすように置くと正確です。カメラに映っていても、撃てるのは自分のスマホに映っている人だけで、壁越しには当たりません。</li>
@@ -255,6 +256,10 @@
         <label><input type="radio" name="target" value="1"><span>1本</span></label>
         <label><input type="radio" name="target" value="3" checked><span>3本</span></label>
         <label><input type="radio" name="target" value="5"><span>5本</span></label>
+      </fieldset>
+      <fieldset id="head"><legend>頭に当たったら</legend>
+        <label><input type="radio" name="head" value="one" checked><span>一撃で倒れる</span></label>
+        <label><input type="radio" name="head" value="normal"><span>武器しだい</span></label>
       </fieldset>
       <button id="start" class="main" disabled>対戦開始</button>
       <button id="leave" class="quiet">部屋を出る</button>

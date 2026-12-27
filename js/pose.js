@@ -117,7 +117,8 @@ export class Pose {
   /** 映像のコマが届いた時刻を記録する。遅れと画角を測り終えるまでは、その映像も見る。 */
   follow(video) {
     if (this.#video === video) return;
-    this.#video = video; const id = `${video.videoWidth}x${video.videoHeight}`; this.sync = new Sync(Object.hasOwn(saved, id) ? saved[id] : null); this.#lag = this.sync.lag; this.#focal = this.sync.focal;
+    this.#video = video; const id = `${video.videoWidth}x${video.videoHeight}${video.dataset?.fps ? `@${video.dataset.fps}` : ''}`; // 遅れはコマ数でも変わる
+    this.sync = new Sync(Object.hasOwn(saved, id) ? saved[id] : null); this.#lag = this.sync.lag; this.#focal = this.sync.focal;
     if (!video.requestVideoFrameCallback) return;
     const next = () => { this.#ticket = video.requestVideoFrameCallback(frame); };
     const frame = (now, meta) => {

@@ -13,17 +13,17 @@ export const colorOf = (players, mode, id) => { const i = players.findIndex((p) 
 
 export class Watch {
   pose = new Pose(); locator = new Locator(); on = false;
-  #S; #vision; #send; #turned = 0; #yaw = null; #heights = []; #sentAt = 0; #weights = []; #own = []; #dead = new Set();
-  constructor(S, vision, send) { this.#S = S; this.#vision = vision; this.#send = send; }
+  #touchedAt = 0; #S; #vision; #send; #turned = 0; #yaw = null; #heights = []; #sentAt = 0; #weights = []; #own = []; #dead = new Set();
+  constructor(S, vision, send) { this.#S = S; this.#vision = vision; this.#send = send; addEventListener('pointerdown', () => { this.#touchedAt = performance.now(); document.body.classList.remove('dimmed'); }, { capture: true }); }
   get id() { return this.#S.myId; }
 
   start() {
-    this.on = true; this.#turned = 0; this.#yaw = null; this.#heights = []; this.#own = []; this.locator.reset([]);
+    this.on = true; this.#touchedAt = performance.now(); this.#turned = 0; this.#yaw = null; this.#heights = []; this.#own = []; this.locator.reset([]);
     this.pose.start(); this.#vision.readColors = true; this.#vision.onResult = (r) => this.#look(r); // 検出は、モデルを読み込めたら始まる
     $('watch').hidden = false; document.body.classList.add('live', 'watching');
-    const frame = () => { if (!this.on) return; setTimeout(() => requestAnimationFrame(frame), 90); this.#draw(); }; frame();
+    const frame = () => { if (!this.on) return; setTimeout(() => requestAnimationFrame(frame), ['fight', 'lineup'].includes(this.#S.phase) ? 90 : 300); document.body.classList.toggle('dimmed', performance.now() - this.#touchedAt > 30000 && this.#S.phase !== 'over'); this.#draw(); }; frame();
   }
-  stop() { if (!this.on) return; this.on = false; this.pose.stop(); this.#vision.onResult = null; this.#vision.stop(); $('watch').hidden = true; document.body.classList.remove('live', 'watching'); }
+  stop() { if (!this.on) return; this.on = false; this.pose.stop(); this.#vision.onResult = null; this.#vision.stop(); $('watch').hidden = true; document.body.classList.remove('live', 'watching', 'dimmed'); }
 
   /** 枠から、向き(時計回り)と距離を求める。傾けて置いても合うように、向きセンサーで補正する。 */
   #measure(b, m) {
@@ -47,7 +47,7 @@ export class Watch {
       const [bearing, dist] = this.#measure(b, m); own.push({ box: b, b: wrap(bearing + this.#turned), d: dist, color });
     }
     this.#own = own;
-    const now = performance.now(); if (now - this.#sentAt < 150) return;
+    const now = performance.now(); if (now - this.#sentAt < 110) return;
     this.#sentAt = now; const lining = S.phase === 'lineup';
     this.#send({ t: 'eye', age: Math.round(now - r.time), half: Math.atan((0.5 + (this.#vision.reach?.[0] ?? 0)) / FOCAL), s: own.map((o) => [o.b, o.d, o.color ?? null, lining ? o.box.sig : null]) });
   }

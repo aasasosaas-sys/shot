@@ -2,6 +2,7 @@
 import * as T from '../vendor/three.js';
 import { WEAPONS } from './rules.js';
 import { prefs } from './prefs.js';
+import { drawGap } from './power.js';
 import { buildWeapon, buildChest } from './view/models.js';
 import { applySkin } from './view/skins.js';
 import { loadEnvironment } from './view/env.js';
@@ -133,8 +134,8 @@ export class GunView {
   }
   #tick() { const now = performance.now(), dt = Math.min(0.05, (now - this.last) / 1000); this.last = now; return [now, dt]; }
   /** 対戦中、1コマに30ms以上かかる状態が続いたら1段軽くする。 */
-  #adapt(gap) {
-    if (gap > 250 || prefs.quality !== 'auto') return; // 画面を離れていただけ
+  #adapt(gap, rest) {
+    if (rest || gap > 250 || prefs.quality !== 'auto') return; // 画面を離れていただけ
     this.slow += ((gap > 30 ? 1 : 0) - this.slow) * 0.03;
     if (this.slow > 0.6 && this.level < SHARPNESS.length - 1) { this.level++; this.slow = 0; this.resize(); }
   }
@@ -166,8 +167,9 @@ export class GunView {
 
   /** 対戦中の構え。 */
   render(aiming, firing = false, force = false) {
-    if (!force && performance.now() - this.last < (prefs.quality === 'low' ? 30 : 14)) return; // 120Hzの画面でも60コマまで。軽量は30コマ
-    this.#adapt(performance.now() - this.last); this.sun.castShadow = prefs.quality === 'high'; // 対戦中の影は「高」だけ
+    const at = performance.now(), busy = !!this.world || firing || Math.abs((aiming ? 1 : 0) - this.aim) > 0.01 || at - this.shotAt < 1500 || at - this.equipAt < 400 || (this.reloadAt && at - this.reloadAt < this.reloadMs + 100) || (this.chestAt && at - this.chestAt < this.chestMs * 1.4) || this.blasts.some((b) => b.visible);
+    if (at - this.last < (force ? 10 : drawGap(busy, prefs.power, prefs.quality))) return; // 120Hzの画面でも60コマまで。動いていない間と軽量は30コマ
+    this.#adapt(at - this.last, !busy); this.sun.castShadow = prefs.quality === 'high'; // 対戦中の影は「高」だけ
     const [now, dt] = this.#tick(), g = this.#model(this.id), u = g.userData;
     this.renderer.toneMappingExposure = 1.05; this.camera.fov = 50; this.camera.position.set(0, 0, 0); this.camera.rotation.set(0, 0, 0); this.camera.updateProjectionMatrix();
     this.kick *= Math.exp(-dt * 17); this.recoil += (this.kick - this.recoil) * (1 - Math.exp(-dt * 38));

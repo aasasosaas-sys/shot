@@ -51,7 +51,10 @@ function showOnStage() {
   $('stageName').textContent = w.name; $('stageSkin').textContent = skin.name;
   showStats(shown);
 }
+let touchedAt = 0;
+for (const t of ['pointerdown', 'scroll', 'keydown']) addEventListener(t, () => { touchedAt = performance.now(); }, { passive: true, capture: true });
 export function openStage() {
+  touchedAt = performance.now();
   if (staged) return;
   const run = staged = {};
   const begin = () => loadGun().then((v) => {
@@ -61,6 +64,7 @@ export function openStage() {
     const frame = () => {
       if (staged !== run) return;
       requestAnimationFrame(frame);
+      if (performance.now() - touchedAt > 20000 && !v.chestAt) return; // 触っていなければ止めて、電池を節約する
       if ($('stage').getBoundingClientRect().bottom < 0) return; // 画面の外に送られている間は描かない
       v.renderStage();
       if (first) { first = false; $('stageWrap').classList.add('ready'); }

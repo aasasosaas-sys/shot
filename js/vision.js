@@ -28,15 +28,31 @@ export class Vision {
     this.grow = 1; // 映像を広げて表示している倍率
     this.clock = () => performance.now(); // 画面に出ているコマの時刻
     this.shown = 0;
+    this.gap = () => 48; // 次に人を探すまでの間隔(ms)
+    this.fps = 30; // カメラのコマ数
     this.source = () => null; // 表示中のコマを描いたキャンバス。あれば、videoの代わりに使う
   }
 
-  async openCamera(quality = 'high') {
+  /** 続けて呼ばれても、カメラを二重に開かない。 */
+  openCamera(quality) { return (this.opening = (this.opening ?? Promise.resolve()).catch(() => {}).then(() => this.#open(quality))); }
+  /** カメラのコマ数を変える。対応しない端末ではそのまま。 */
+  setRate(fps) {
+    this.fps = fps; this.video.dataset.fps = fps; const track = this.stream?.getVideoTracks()[0]; if (!track || this.rate === fps) return;
+    this.rate = fps; const [width, height] = this.size;
+    track.applyConstraints({ width: { ideal: width }, height: { ideal: height }, frameRate: { ideal: fps }, ...this.auto }).catch(() => { /* そのまま使う */ });
+  }
+  /** 待っている間、カメラを休ませる。止めても許可を聞き直さない端末でだけ止め、ほかではコマ数を下げる。 */
+  async rest(fps, still) {
+    let free = false; try { free = (await navigator.permissions.query({ name: 'camera' })).state === 'granted'; } catch { /* 分からない端末 */ }
+    if (!still()) return;
+    if (free) this.closeCamera(); else this.setRate(fps);
+  }
+  async #open(quality = 'high') {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('このブラウザではカメラを使えません。SafariかChromeで、https:// のページを開いてください。');
     if (this.stream?.getVideoTracks()[0]?.readyState === 'live' && this.quality === quality) return;
     this.closeCamera();
     try {
-      const ask = ([width, height, rate]) => navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: width }, height: { ideal: height }, frameRate: { ideal: rate } } });
+      const ask = ([width, height, rate]) => { this.size = [width, height]; this.rate = this.fps = Math.min(rate, this.fps); this.video.dataset.fps = this.rate; return navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: width }, height: { ideal: height }, frameRate: { ideal: this.rate } } }); };
       // 高い画質で開けない端末では、下げて開き直す
       this.stream = await ask(CAMERA[quality] ?? CAMERA.high).catch((e) => { if (e.name === 'NotAllowedError') throw e; return ask(CAMERA.light); });
       this.quality = quality;
@@ -47,7 +63,8 @@ export class Vision {
     }
     const track = this.stream.getVideoTracks()[0], can = track.getCapabilities?.() ?? {}, advanced = {};
     for (const k of ['focusMode', 'exposureMode', 'whiteBalanceMode']) if (can[k]?.includes?.('continuous')) advanced[k] = 'continuous';
-    if (Object.keys(advanced).length) track.applyConstraints({ advanced: [advanced] }).catch(() => { /* 自動のまま使う */ });
+    this.auto = Object.keys(advanced).length ? { advanced: [advanced] } : {};
+    if (this.auto.advanced) track.applyConstraints({ width: { ideal: this.size[0] }, height: { ideal: this.size[1] }, frameRate: { ideal: this.rate }, ...this.auto }).catch(() => { /* 自動のまま使う */ });
     this.video.srcObject = this.stream;
     // まれに映像が始まらないまま止まる。待たせ続けずに、やり直せるようにする
     let timer; const slow = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('カメラの映像が始まりませんでした。もう一度押してください。')), 12000); });
@@ -113,8 +130,7 @@ export class Vision {
     const tick = async () => {
       if (this.running !== run) return;
       const { video } = this;
-      // 速い端末では1秒に約28回、それ以外は20回まで。それ以上は電池と熱の無駄になる
-      if (!this.busy && performance.now() - last > (this.latency < 45 ? 34 : 48) && video.videoWidth && !document.hidden) {
+      if (!this.busy && performance.now() - last > this.gap() && video.videoWidth && !document.hidden) {
         this.busy = true;
         if (this.wide) { last = performance.now(); try { await this.#grabWide(video); } catch { this.busy = false; } setTimeout(tick, 12); return; }
         const zoom = this.zoom, closer = this.closer && zoom === 1;

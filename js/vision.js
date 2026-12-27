@@ -3,6 +3,7 @@ import { freshFor } from './judge.js';
 import { standalone, isApple, browserName } from './browser.js';
 import { readSignature } from './identity.js';
 import { mergeBoxes } from './field.js';
+import { choose, shrink, wantsCloser, CLOSER } from './boxes.js';
 
 const INPUT = 448; // 検出に渡す画像の大きさ
 /** カメラに求める大きさ。人の検出は縮めた画像で行うので、上げても判定は重くならない。 */
@@ -20,6 +21,8 @@ export class Vision {
     this.ctx = this.ctxs.plain;
     this.latency = 100; // 撮影から検出結果が届くまでの平均(ms)
     this.busy = false;
+    this.closer = false; // 次は、照準のまわりを拡大して調べる
+    this.before = { boxes: [], time: -Infinity, zoom: 1 }; // 直前まで見えていた人
     this.wide = false; // 監視カメラ用。映像の全体を2つの区画に分けて調べる
     this.running = null;
     this.grow = 1; // 映像を広げて表示している倍率
@@ -66,9 +69,14 @@ export class Vision {
         else {
           if (data.tiles) { this.#join(data); return; }
           // canvasには判定に使った画像がまだ残っているので、同じ瞬間の服の色を読める
-          if (this.ctx === this.ctxs.read) for (const b of data.boxes) b.sig = readSignature(this.ctx, b);
-          data.shown = this.shown; this.result = data; this.busy = false;
-          this.latency += (performance.now() - data.time - this.latency) * 0.3;
+          this.latency += (performance.now() - data.time - this.latency) * 0.3; this.busy = false;
+          const { closer } = data, old = this.before.zoom === data.zoom && data.time - this.before.time < 700 ? this.before.boxes : [];
+          const boxes = choose(closer ? shrink(data.boxes) : data.boxes, old), at = (b) => (closer ? { x: 0.5 + (b.x - 0.5) / CLOSER, y: 0.5 + (b.y - 0.5) / CLOSER, w: b.w / CLOSER, h: b.h / CLOSER } : b);
+          this.closer = !closer && data.zoom === 1 && wantsCloser(boxes);
+          if (closer && !boxes.length) return; // 拡大しても見つからなければ、直前の結果のままにする
+          if (this.ctx === this.ctxs.read) for (const b of boxes) b.sig = readSignature(this.ctx, at(b));
+          if (boxes.length || data.time - this.before.time > 700) this.before = { boxes, time: data.time, zoom: data.zoom };
+          this.result = { ...data, boxes, shown: this.shown };
         }
       };
       this.worker.postMessage({ type: 'init', cpu, far, wide: this.wide });
@@ -109,15 +117,15 @@ export class Vision {
       if (!this.busy && performance.now() - last > (this.latency < 45 ? 34 : 48) && video.videoWidth && !document.hidden) {
         this.busy = true;
         if (this.wide) { last = performance.now(); try { await this.#grabWide(video); } catch { this.busy = false; } setTimeout(tick, 12); return; }
-        const zoom = this.zoom;
+        const zoom = this.zoom, closer = this.closer && zoom === 1;
         const time = last = performance.now();
-        const image = this.source() ?? video, iw = image.videoWidth ?? image.width, ih = image.videoHeight ?? image.height, side = Math.min(iw, ih) / zoom;
+        const image = this.source() ?? video, iw = image.videoWidth ?? image.width, ih = image.videoHeight ?? image.height, side = (Math.min(iw, ih) / zoom) * (closer ? CLOSER : 1);
         try {
           this.ctx = this.readColors ? this.ctxs.read : this.ctxs.plain;
           this.shown = this.clock();
           this.ctx.drawImage(image, (iw - side) / 2, (ih - side) / 2, side, side, 0, 0, INPUT, INPUT);
           const bitmap = await createImageBitmap(this.ctx.canvas);
-          this.worker.postMessage({ type: 'frame', bitmap, time, zoom }, [bitmap]);
+          this.worker.postMessage({ type: 'frame', bitmap, time, zoom, closer }, [bitmap]);
         } catch { this.busy = false; }
       }
       setTimeout(tick, 6);

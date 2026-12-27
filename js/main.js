@@ -8,6 +8,8 @@ import { Voice } from './voice.js';
 import { haptic, shake } from './haptics.js';
 import { prefs } from './prefs.js';
 import { Tracker } from './track.js';
+import { Follower, SIZE, gray } from './follow.js';
+import { FaceReader, FaceMemory, facePlace, whose, blend, pickFaces, cleanFaces } from './face.js';
 import { applyLayout, startEditing, stopEditing, isEditing } from './settings.js';
 import { needsPermit, motionAlive, askPermit, openPermit, closePermit } from './permit.js';
 import { STEP_METERS, watchSteps, watchYaw } from './steps.js';
@@ -56,7 +58,7 @@ const me = () => player(S.myId);
 const inMatch = () => ['lineup', 'countdown', 'fight', 'result'].includes(S.phase);
 const newPlayer = (id, name, ready = false) => {
   const count = (team) => S.players.filter((p) => p.team === team).length;
-  return { id, name, ready, team: count('red') > count('blue') ? 'blue' : 'red', sigs: [], sensor: false, voice: '', alive: true, weapon: 'rifle', skin: 'standard' };
+  return { id, name, ready, team: count('red') > count('blue') ? 'blue' : 'red', sigs: [], faces: [], sensor: false, voice: '', alive: true, weapon: 'rifle', skin: 'standard' };
 };
 /** 部屋で見せる自分の武器。 */
 const showcase = () => ({ weapon: loadout()[0], skin: skinOf(loadout()[0]) });
@@ -312,6 +314,7 @@ function renderInvite() {
   $('qr').innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
 }
 function renderLobby() {
+  if (S.role !== 'cam' && S.players.length > 1 && S.players.some((p) => p.id !== S.myId && p.faces.length)) faces.load().catch(() => { /* 対戦では使わないだけ */ }); // 対戦が始まる前に用意しておく
   if (S.phase !== 'lobby' && S.phase !== 'over') return;
   const host = S.role === 'host', many = S.players.length > 2, blocker = startBlocker(S.players, S.mode);
   $('invite').hidden = !host || S.phase === 'over' || S.players.length >= MAX_PLAYERS;
@@ -335,6 +338,8 @@ function playerRow(p, host, many) {
   else if (!p.ready) add('span', '人物検出を読み込み中…', 'wait');
   else add('span', !many ? '準備OK' : p.sigs.length ? '準備OK ・ 服を登録済み' : '準備OK ・ 服は未登録');
   add('span', '', 'voice');
+  if (p.faces.length) add('span', '顔を登録済み');
+  if (p.id === S.myId && S.role !== 'cam') { const b = add('button', p.faces.length ? '顔を消す' : '顔を登録', '', acts); b.onclick = () => (p.faces.length ? toHost({ t: 'face', v: [] }) : startFace()); }
   if (many && p.id !== S.myId) {
     const b = add('button', p.sigs.length ? '服を追加' : '服を登録', '', acts);
     b.disabled = !S.myReady; b.onclick = () => startScan(p.id);
@@ -441,7 +446,48 @@ function tickScan() {
   endScan(twin ? `${p.name}さんと${twin.name}さんの見た目がよく似ています。このままでも位置から見分けますが、どちらかが帽子やタオルなどの目印をつけて登録し直すと、さらに正確です。` : '');
 }
 
+/* ---------- 顔の登録 ---------- */
+// 自分のスマホの前面カメラで、本人が登録する。ほかの人の顔は登録できない
+const faces = new FaceReader(), faceMemory = new FaceMemory();
+let faceStop = null;
+function startFace() {
+  if (faceStop) return;
+  const v = $('faceView'); let live = true, stream = null;
+  message(); $('menu').hidden = true; $('faceScan').hidden = false; $('faceHint').textContent = ''; $('faceGo').disabled = false; $('faceGo').textContent = '登録する';
+  vision.closeCamera(); // 前と後ろのカメラを同時に使えない端末がある
+  faceStop = () => { live = false; faceStop = null; stream?.getTracks().forEach((t) => t.stop()); v.srcObject = null; $('faceScan').hidden = true; if (S.role) { $('menu').hidden = false; vision.openCamera(prefs.camera).catch((e) => message(e.message)); } };
+  navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } } }).then((s) => { if (!live) { s.getTracks().forEach((t) => t.stop()); return; } stream = s; v.srcObject = s; return v.play(); }).catch(() => { if (live) { faceStop(); message('前面カメラを開けませんでした。カメラの許可を確認してください。'); } });
+  $('faceGo').onclick = async () => {
+    $('faceGo').disabled = true; $('faceGo').textContent = '準備中…';
+    try { await faces.load(); } catch (e) { if (live) { faceStop(); message(e.message); } return; }
+    const got = []; const end = performance.now() + 25000; if (live) $('faceGo').textContent = '登録中…';
+    while (live && got.length < 9 && performance.now() < end) {
+      if (!v.videoWidth || faces.busy) { await new Promise((r) => setTimeout(r, 60)); continue; }
+      const face = await faces.read(v, v.videoWidth / 2, v.videoHeight / 2, Math.min(v.videoWidth, v.videoHeight)); if (!live) return;
+      const ok = face && face.size > 0.18; if (ok) got.push(face.v);
+      $('faceHint').textContent = !face ? '顔を枠の中に入れてください' : !ok ? 'もう少し近づいてください' : got.length < 3 ? '正面を向いてください' : got.length < 6 ? 'ゆっくり右を向いてください' : 'ゆっくり左を向いてください';
+      await new Promise((r) => setTimeout(r, ok ? 250 : 80));
+    }
+    if (!live) return;
+    const v3 = pickFaces(got); faceStop();
+    if (v3 && S.phase !== 'menu') { toHost({ t: 'face', v: v3 }); sfx.loot(); haptic('loot'); message('顔を登録しました。'); } else message('顔をうまく読み取れませんでした。明るい場所で、もう一度試してください。');
+  };
+}
+$('faceCancel').onclick = () => faceStop?.();
+/** 映っている人の顔を、ときどき1人ずつ読む。相手が1人だけなら必要ない。 */
+async function readFace(seen, now) {
+  const all = others(); if (!all.some((p) => p.faces.length) || (all.length < 2 && seen.length < 2)) return;
+  if (!faces.loading) { faces.load().catch(() => { faces.loading = Promise.resolve(); }); return; } // 使えない端末では、あきらめる
+  if (!faces.free) return;
+  const image = vision.source() ?? $('cam'), w = image.videoWidth ?? image.width, h = image.videoHeight ?? image.height, live = people();
+  const pick = seen.filter((s) => !faceMemory.recent(s.bearing, now)).sort((a, b) => Math.abs(a.offset) - Math.abs(b.offset)).map((s) => { const b = live.find((o) => o.key === s.box.key), z = vision.zoom; return b && { s, at: facePlace({ x: 0.5 + (b.x - 0.5) / z, y: 0.5 + (b.y - 0.5) / z, w: b.w / z, h: b.h / z }, s.dist, w, h, eye.focal) }; }).find((o) => o?.at);
+  if (!pick) return;
+  const face = await faces.read(image, pick.at.x, pick.at.y, pick.at.side); if (!face) return;
+  const id = whose(face.v, others()); if (id !== undefined) faceMemory.add(id, pick.s.bearing, pick.s.dist, performance.now());
+}
+
 function backHome() {
+  faceStop?.(); faceMemory.reset();
   epoch++;
   clearTimers();
   voice.stop(); renderVoice();
@@ -471,7 +517,7 @@ function applyRoom(m) {
   if (Array.isArray(m.cams)) S.cams = m.cams.slice(0, MAX_CAMS).map((c) => ({ id: String(c.id), name: cleanName(c.name), ready: c.ready === true }));
   S.players = m.players.slice(0, MAX_PLAYERS).map((p) => ({
     id: String(p.id), name: cleanName(p.name), ready: p.ready === true, sensor: p.sensor === true, voice: typeof p.voice === 'string' ? p.voice.slice(0, 80) : '', ...cleanShowcase(p), team: p.team === 'blue' ? 'blue' : 'red', alive: p.alive !== false,
-    sigs: (Array.isArray(p.sigs) ? p.sigs : []).slice(0, 4).map(cleanSignature).filter(Boolean),
+    sigs: (Array.isArray(p.sigs) ? p.sigs : []).slice(0, 4).map(cleanSignature).filter(Boolean), faces: cleanFaces(p.faces),
   }));
 }
 
@@ -530,6 +576,7 @@ function hostReceive(from, m) {
       p.sigs = [...p.sigs, sig].slice(-4);
       syncRoom(); break;
     }
+    case 'face': { const p = player(from); if (!p || inMatch()) return; p.faces = cleanFaces(m.v); syncRoom(); break; } // 自分の顔だけを登録・削除できる
     case 'hit': {
       const a = player(from), b = player(m.to);
       if (S.phase !== 'fight' || !a || !b || a === b || !b.alive || sideOf(a, S.mode) === sideOf(b, S.mode)) return;
@@ -850,6 +897,8 @@ function recognize() {
     if (s.color === null) { s.none = 1; s.color = undefined; } // 登録した服の誰にも似ていない
     s.box.b = round(s.bearing, 1e3); s.box.d = round(s.dist, 1e2);
   }
+  faceMemory.match(seen, r.time).forEach((f, i) => { if (!f) return; const s = seen[i]; if (f.id === null) s.none = 1; else { s.none = 0; s.color = blend(s.color, f, all.map((p) => p.id)); } });
+  readFace(seen, r.time);
   const out = strangers(seen.map((s) => s.none ?? 0), all.length);
   seen.forEach((s, i) => { s.box.verdict = out.includes(i) ? 'stranger' : 'ok'; if (s.box.verdict === 'ok') known.push(s); });
   (S.locating ? locator : colorOnly).observe(S.myId, known, heading, r.time);
@@ -892,9 +941,29 @@ function tickMap(now) {
 
 /* 対戦中の映像と、人の位置。検出が届くまでの間に振った分と、相手が動いた分を補う */
 const eye = training.pose, backdrop = training.backdrop, tracker = new Tracker();
-let tracked = null, trackedBySensor = false, viewAt = 0;
+let tracked = null, trackedBySensor = false, viewAt = 0, boxKey = 0;
+/** 枠を映像の模様に貼り付ける。端末が遅くて負担になるときは使わない。 */
+const follower = new Follower(), small = { at: -Infinity, cost: 0, n: 0, ctx: null };
+const flat = (b, z) => ({ x: 0.5 + (b.x - 0.5) / z, y: 0.5 + (b.y - 0.5) / z, w: b.w / z, h: b.h / z });
+function grabSmall() {
+  const image = vision.source() ?? $('cam'), w = image.videoWidth ?? image.width, h = image.videoHeight ?? image.height, side = Math.min(w, h), shown = eye.shown;
+  if (!side || shown - small.at < 30 || small.cost > 5) return false;
+  const t = performance.now(); small.at = shown;
+  small.ctx ??= Object.assign(document.createElement('canvas'), { width: SIZE, height: SIZE }).getContext('2d', { willReadFrequently: true });
+  small.ctx.drawImage(image, (w - side) / 2, (h - side) / 2, side, side, 0, 0, SIZE, SIZE); follower.push(gray(small.ctx.getImageData(0, 0, SIZE, SIZE).data), shown);
+  if (small.n++ > 5) small.cost += (performance.now() - t - small.cost) * 0.1; // 初回は準備で遅い
+  return true;
+}
+function stick(fresh) {
+  if (!grabSmall() && !fresh) return;
+  for (const b of tracker.now(eye.shotAt(eye.shown), eye.focal * vision.zoom, eye.shown)) {
+    if (!b.mark || Math.abs(b.x + b.w / 2 - 0.5) > 0.3 + b.w / 2) continue; // 照準から離れた人は追わない
+    const p = flat(b, vision.zoom), f = follower.find(b.mark.look, p.x - b.mark.x, p.y - b.mark.y, 0.06);
+    if (f?.ok) b.mark.fix = [f.dx - (p.x - b.mark.x), f.dy - (p.y - b.mark.y)];
+  }
+}
 function startView() {
-  eye.start(); tracker.reset(); tracked = null; vision.clock = () => eye.shown; vision.source = () => backdrop.image;
+  eye.start(); tracker.reset(); follower.reset(); small.at = -Infinity; tracked = null; vision.clock = () => eye.shown; vision.source = () => backdrop.image;
   eye.onFrame = (video, now) => { if (backdrop.wanted && eye.leads) return backdrop.draw(video, now); backdrop.hide(); return video; };
 }
 function stopView() { if (S.drill) return; eye.stop(); eye.onFrame = null; backdrop.hide(); vision.grow = 1; }
@@ -907,8 +976,9 @@ function tickView(now) {
 function people() {
   const r = vision.result;
   if (eye.sensed !== trackedBySensor) { trackedBySensor = eye.sensed; tracker.reset(); tracked = null; }
-  if (r !== tracked && Number.isFinite(r.shown)) { tracked = r; tracker.see(r.boxes, eye.shotAt(r.shown), eye.focal * r.zoom, r.shown); }
-  return vision.fresh().length ? tracker.now(eye.view, eye.focal * vision.zoom, eye.shown) : [];
+  if (r !== tracked && Number.isFinite(r.shown)) { tracked = r; tracker.see(r.boxes, eye.shotAt(r.shown), eye.focal * r.zoom, r.shown); for (const b of r.boxes) { const f = flat(b, r.zoom), look = follower.cut(f, r.shown); b.key = ++boxKey; b.mark = look && { look, x: f.x, y: f.y, fix: [0, 0] }; } stick(true); } else stick(false);
+  if (!vision.fresh().length) return [];
+  return tracker.now(eye.view, eye.focal * vision.zoom, eye.shown).map((b) => { if (b.mark) { b.x += b.mark.fix[0] * vision.zoom; b.y += b.mark.fix[1] * vision.zoom; } return b; });
 }
 
 /** 照準の先にいる人と、それが誰か。2人のときは必ず相手、3人以上は位置と服装から決める。 */
@@ -1136,4 +1206,4 @@ document.addEventListener('visibilitychange', () => {
 });
 openHome(); hype.renderRank();
 setupInstall();
-if (params.has('debug')) window.__game = { S, eyes, watch, hype, hearEye, relay, vision, net, locator, voice, training };
+if (params.has('debug')) window.__game = { S, faces, faceMemory, people, eyes, watch, hype, hearEye, relay, vision, net, locator, voice, training };

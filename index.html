@@ -29,6 +29,12 @@
   <div><button id="scanCancel">やめる</button><button id="scanGo">この服で登録</button></div>
 </div>
 
+<div id="faceScan" hidden>
+  <video id="faceView" playsinline muted></video>
+  <p><strong>自分の顔を登録</strong><span>写真は残しません。顔の特徴を表す数値だけを、この部屋の人のスマホに送ります。部屋を出ると消えます。</span><b id="faceHint" role="status"></b></p>
+  <div><button id="faceCancel">やめる</button><button id="faceGo">登録する</button></div>
+</div>
+
 <div id="qrScan" hidden>
   <p><strong>招待のQRコードを映してください</strong><span id="qrHint" role="status"></span></p>
   <i aria-hidden="true"></i>
@@ -240,7 +246,7 @@
       <ul id="players"></ul>
       <ul id="camList"></ul>
       <p id="camNote" class="note">余ったスマホで同じQRを読み「カメラ役で参加する」を押すと、監視カメラになります。人数が多いときは2台を別々の角に置くのがおすすめです。</p>
-      <p id="scanNote" class="note">3人以上では、全員の位置を端末どうしで逆算して、撃った相手を見分けます。ほかの人の「服を登録」から全身を映しておくと、さらに正確になります。同じ服の人は、帽子やタオルなどの目印をつけると見分けやすくなります。</p>
+      <p id="scanNote" class="note">3人以上では、全員の位置を端末どうしで逆算して、撃った相手を見分けます。ほかの人の「服を登録」から全身を映しておくと、さらに正確になります。自分の「顔を登録」もできます。同じ服の人は、帽子やタオルなどの目印をつけると見分けやすくなります。</p>
     </div>
     <div class="col">
       <div id="invite">

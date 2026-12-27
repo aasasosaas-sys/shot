@@ -1,5 +1,6 @@
 // 人物検出を別スレッドで行い、画面の描画を止めないようにする。
 import { ObjectDetector } from '../vendor/mediapipe/vision_bundle.js';
+import { KEEP } from './boxes.js';
 
 const at = (p) => new URL(p, import.meta.url).href;
 const fileset = {
@@ -20,8 +21,8 @@ async function create(kind) {
   detector = await ObjectDetector.createFromOptions(fileset, {
     baseOptions: { modelAssetPath: at(`../models/efficientdet_lite${large ? 2 : 0}.tflite`), delegate: kind },
     runningMode: 'IMAGE',
-    scoreThreshold: wide ? 0.3 : 0.35,
-    maxResults: wide ? 14 : 5,
+    scoreThreshold: wide ? 0.3 : KEEP, // 撃つ人のスマホでは、弱い枠も返して受け取る側で選ぶ
+    maxResults: wide ? 14 : 8,
     categoryAllowlist: ['person'],
   });
   // 空打ちで初回の遅れをなくし、ついでに速度を測る
@@ -60,9 +61,9 @@ self.onmessage = async ({ data }) => {
     }
     return;
   }
-  const { bitmap, bitmaps, time, zoom } = data;
+  const { bitmap, bitmaps, time, zoom, closer } = data;
   if (bitmaps) { const tiles = []; for (const b of bitmaps) tiles.push(await find(b)); self.postMessage({ type: 'boxes', tiles, time, zoom }); return; }
-  self.postMessage({ type: 'boxes', boxes: await find(bitmap), time, zoom });
+  self.postMessage({ type: 'boxes', boxes: await find(bitmap), time, zoom, closer });
 };
 async function find(bitmap) {
   const { width, height } = bitmap;

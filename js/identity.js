@@ -1,5 +1,5 @@
 // 見た目(頭・胸・腹・もも・足元の色)で人を見分ける。
-// 写真は残さず、色の割合(数値)だけを扱う。顔の特徴は使わない。
+// 写真は残さず、色の割合(数値)だけを扱う。顔はface.jsで扱う。
 const HUES = 12, GRAYS = 4;
 export const BINS = HUES + GRAYS;
 export const MIN_SIMILARITY = 0.35; // これより似ていなければ参加者以外とみなす

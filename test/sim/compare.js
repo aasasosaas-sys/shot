@@ -2,10 +2,12 @@
 // 乱数の種は、設定の調整に使ったもの(1〜10)とは別にしている。誤差の大きさは仮定値。実機の成績ではなく、方式どうしの優劣を見るためのもの。
 import { Locator, wrap } from '../../js/locate.js';
 import { lineup as lineUp, register } from '../../js/field.js';
+import { Crowd } from '../../js/crowd.js';
+import { verdict } from '../../js/judge.js';
 
 function rng(seed) { return () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
-export function trial({ tuning, noise = 1, seed, n = 4, size = 15, seconds = 120, method, colorGap = 0, lineup = true, cams = 0, wide = 0.58, info = {} }) {
+export function trial({ tuning, noise = 1, seed, n = 4, size = 15, seconds = 120, method, colorGap = 0, lineup = true, cams = 0, wide = 0.58, known = false, crowdTuning = {}, info = {} }) {
   const R = rng(seed), G = () => Math.sqrt(-2 * Math.log(1 - R())) * Math.cos(2 * Math.PI * R());
   const DT = 0.1, ids = Array.from({ length: n }, (_, i) => `p${i}`);
   const ps = ids.map((id, i) => ({
@@ -29,7 +31,14 @@ export function trial({ tuning, noise = 1, seed, n = 4, size = 15, seconds = 120
     info.lined = !!fix;
     if (fix) { loc.place('c0', fix.cam, 0.4, 0.03); for (const p of fix.people) loc.place(p.id, p, 0.5, 0.06); }
   }
-  let right = 0, total = 0;
+  let right = 0, total = 0, crowd = null;
+  const gather = () => { crowd = new Crowd(ids.map((id) => ({ id, ...loc.spot(id) })), !!info.lined, crowdTuning); for (const c of loc.placed) crowd.place(c, loc.spot(c)); };
+  if (info.lined) {
+    // 整列している間に、ほかのカメラにも映っていれば、場所合わせの材料にする
+    for (const c of eyes.slice(1)) for (let k = 0; k < 6; k++) { const b = watch(c); if (b.length) c.samples.push({ seen: b.map((v) => [v.bearing, v.dist]), people: ids.map((id) => { const s = loc.spot(id); return [s.x, s.y]; }), line: true }); }
+    if (known) for (const c of eyes.slice(1)) loc.place(c.id, { x: c.x + G() * 0.4, y: c.y + G() * 0.4, b: -c.h + G() * 0.03 }, 0.4, 0.04);
+    gather();
+  }
   for (let step = 0; step < seconds / DT; step++) {
     const t = step * DT;
     for (const p of ps) {
@@ -45,12 +54,13 @@ export function trial({ tuning, noise = 1, seed, n = 4, size = 15, seconds = 120
       p.gps.x += -p.gps.x * 0.002 + G() * 0.3; p.gps.y += -p.gps.y * 0.002 + G() * 0.3;
     }
     if (step % 2 === 0) for (const c of eyes) {
-      const boxes = watch(c); loc.observe(c.id, boxes, 0, t * 1000);
+      const boxes = watch(c); if (crowd && loc.placed.has(c.id)) { const to = crowd.see(c.id, boxes.map((b) => ({ b: b.bearing, d: b.dist, color: colorGap ? b.color : null })), t * 1000, wide), who = crowd.who(), name = (j) => [...who].find(([, w]) => w.track === crowd.tracks[j])?.[0]; boxes.forEach((b, i) => { b.who = to[i] < 0 ? null : name(to[i]); }); }
       if (loc.placed.has(c.id)) { for (const b of boxes) { info.all = (info.all ?? 0) + 1; if (b.who === b.truth) info.ok = (info.ok ?? 0) + 1; } continue; }
-      if (step % 6 || !boxes.length) continue;
-      c.samples.push({ seen: boxes.map((b) => [b.bearing, b.dist]), people: ids.map((id) => { const s = loc.spot(id); return [s.x, s.y]; }) }); if (c.samples.length > 40) c.samples.shift();
-      if (step % 24 === 0) { const m = register(c.samples, R); if (m) { loc.place(c.id, m, 0.5, 0.05); (info.found ??= []).push(+t.toFixed(0)); } }
+      if (step % 4 || !boxes.length) continue;
+      c.samples.push({ seen: boxes.map((b) => [b.bearing, b.dist]), people: crowd ? crowd.tracks.filter((k) => k.P[0] + k.P[2] < 2.5).map((k) => [k.x, k.y]) : ids.map((id) => { const s = loc.spot(id); return [s.x, s.y]; }) }); if (c.samples.length > 46) c.samples.splice(c.samples.findIndex((s) => !s.line), 1);
+      if (step % 20 === 0) { const m = register(c.samples, R); if (m) { const q = { x: c.x, y: c.y, b: -c.h }; (info.off ??= []).push([+Math.hypot(m.x - q.x, m.y - q.y).toFixed(2), +wrap(m.b - q.b).toFixed(2)]); loc.place(c.id, m, 0.5, 0.05); if (crowd) crowd.place(c.id, m); else gather(); (info.found ??= []).push(+t.toFixed(0)); } }
     }
+    if (crowd && step % 2 === 0) for (const [id, w] of crowd.who()) { const p = ps.find((q) => q.id === id), e = Math.hypot(w.x - p.x, w.y - p.y); (info.gap ??= []).push(e); (info.near ??= []).push(Math.min(...crowd.tracks.map((k) => Math.hypot(k.x - p.x, k.y - p.y)))); if (w.sure > 0.55) loc.fix(id, w.x, w.y, w.sd + 0.15 + (1 - w.sure) * 3); }
     for (const p of ps) {
       const boxes = [];
       for (const q of ps) {
@@ -63,11 +73,13 @@ export function trial({ tuning, noise = 1, seed, n = 4, size = 15, seconds = 120
       }
       // 手前の人に重なって隠れた人は映らない
       p.boxes = boxes.filter((b) => !boxes.some((o) => o !== b && o.dist < b.dist && Math.abs(o.off - b.off) < 0.04));
-      if (loc) { loc.walked(p.id, p.steps); loc.observe(p.id, p.boxes, p.yaw, t * 1000); }
+      if (loc) { loc.walked(p.id, p.steps); if (crowd) for (const b of p.boxes) { const g = crowd.guess(p.id, b.bearing, b.dist); b.prior = g.p; b.none = g.none; b.out = verdict(g) === 'stranger'; } loc.observe(p.id, p.boxes.filter((b) => !b.out), p.yaw, t * 1000); p.since = (p.since ?? 0) + p.steps; if (crowd && step % 2 === 0) { const w = p.since; p.since = 0; crowd.phone(p.id, p.yaw, p.boxes.map((b) => ({ b: b.bearing, d: b.dist })), t * 1000, w); } }
       else for (const b of p.boxes) b.who = method.pick(b, p, ps, R);
       const aim = p.boxes.find((b) => Math.abs(b.off) < 0.05);
       if (aim && t > 8) {
         total++; if (aim.who === aim.truth) right++;
+        { const v = !crowd ? 'ok' : aim.out ? 'stranger' : verdict(aim), a = info.shots ??= { hit: 0, wrong: 0, hold: 0, stranger: 0 }; a[v === 'stranger' ? 'stranger' : v === 'unsure' || !aim.who ? 'hold' : aim.who === aim.truth ? 'hit' : 'wrong']++; }
+        if (crowd) { const g = crowd.guess(p.id, aim.bearing, aim.dist), [w, v] = Object.entries(g.p).sort((a, b) => b[1] - a[1])[0]; (info.guess ??= []).push([w === aim.truth ? 1 : 0, v, aim.who === w ? 1 : 0, aim.who === aim.truth ? 1 : 0, Math.min(9, aim.margin ?? 0), aim.sure]); }
       }
     }
   }
@@ -93,7 +105,7 @@ export function accuracy(method, opts, trials = 30, first = 1) {
 }
 
 if (process.argv[1]?.endsWith('compare.js')) {
-  const cases = { '同じ服/4人/15m': {}, '少し違う/4人/15m': { colorGap: 0.05 }, '違う服/4人/15m': { colorGap: 0.4 }, '同じ服/4人/7m': { size: 7 }, '同じ服/8人/20m': { n: 8, size: 20 }, '同じ服/整列なし': { lineup: false }, '同じ服/誤差1.5倍': { noise: 1.5 }, '同じ服/4人/監視カメラ1台': { cams: 1 }, '同じ服/4人/監視カメラ2台': { cams: 2 }, '同じ服/8人/広角1台(3台を横に並べる)': { n: 8, size: 20, cams: 1, wide: 1.4 }, '同じ服/8人/監視カメラ2台': { n: 8, size: 20, cams: 2 } };
+  const cases = { '同じ服/4人/15m': {}, '少し違う/4人/15m': { colorGap: 0.05 }, '違う服/4人/15m': { colorGap: 0.4 }, '同じ服/4人/7m': { size: 7 }, '同じ服/8人/20m': { n: 8, size: 20 }, '同じ服/整列なし': { lineup: false }, '同じ服/誤差1.5倍': { noise: 1.5 }, '同じ服/4人/監視カメラ1台': { cams: 1 }, '同じ服/4人/監視カメラ2台': { cams: 2 }, '同じ服/4人/監視カメラ4台': { cams: 4 }, '同じ服/8人/監視カメラ1台': { n: 8, size: 20, cams: 1 }, '同じ服/8人/監視カメラ2台': { n: 8, size: 20, cams: 2 }, '同じ服/8人/監視カメラ4台': { n: 8, size: 20, cams: 4 } };
   const only = process.argv[2]; // 条件名の一部を渡すと、その条件だけ試す
   for (const c of Object.keys(cases)) if (only && !c.includes(only)) delete cases[c];
   const rows = {};

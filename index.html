@@ -37,15 +37,11 @@
 
 <div id="watch" hidden>
   <canvas id="watchView"></canvas>
-  <div id="watchHurt"></div>
   <div id="watchTop"><div><strong id="watchState" role="status"></strong><span id="watchScore"></span></div><b id="watchCount"></b></div>
   <canvas id="watchMap" hidden></canvas>
-  <div id="linkCross"><i></i><i></i><i></i><i></i><div id="linkDamage" aria-hidden="true"></div></div>
-  <div id="linkBar"><b id="linkHp">100</b><span id="linkAmmo"></span></div>
-  <button id="linkFire" class="pad">FIRE</button>
   <div id="watchSet">
-    <p id="watchHint"></p>
-    <div><select id="watchPlace" aria-label="このスマホの置き方"></select><button id="watchZero">向きをそろえた</button><button id="watchLeave">やめる</button></div>
+    <p>全員が映る場所に、横向きで動かないように置いてください。高い所から見下ろすと、人が重ならず正確です。2台目からは、別の角度に置くほど正確になります。</p>
+    <div><button id="watchLeave">やめる</button></div>
   </div>
 </div>
 
@@ -135,8 +131,8 @@
         <li>約30m歩くごとに宝箱が1つ手に入ります。右上のボタンで開けると、装備か、武器庫で選んだ限定武器が出ます。開けている間は撃てません。</li>
         <li>部屋で「ボイスチャットに参加」を押すと、離れても話せます。対戦中は左上のマイクで入り切り。チーム戦の間は味方にだけ聞こえます。近くにいるときはイヤホンを使うと、音が回りにくくなります。</li>
         <li>HPが0になるとラウンド終了。先に決めた本数を取ったほうの勝ちです。</li>
-        <li>1対1では、映った人は全員「相手」と判定されます。3人以上では、位置の逆算と服装で見分けます。違う色の上着や目印があると、より正確です。</li>
-        <li>余ったスマホは「カメラ役で参加する」で監視カメラにできます。高い所に置くと、全員の位置を上から計算します。横に並べて広角にしたり、自分のスマホに横づけして視野を広げたりもできます。</li>
+        <li>監視カメラのない1対1では、映った人は全員「相手」と判定されます。3人以上では、位置の逆算と服装で見分けます。違う色の上着や目印があると、より正確です。</li>
+        <li>余ったスマホは「カメラ役で参加する」で監視カメラにできます。全部のカメラの情報を合わせて、全員を追い続けます。別々の角度から見下ろすように置くと正確です。カメラに映っていても、撃てるのは自分のスマホに映っている人だけで、壁越しには当たりません。</li>
         <li>撃つと反動で照準がはね上がります。連射は短く区切ると当たります。ほかの人が映らない場所で遊んでください。</li>
       </ul>
     </details>

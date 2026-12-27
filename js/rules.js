@@ -3,7 +3,6 @@
 export const MAX_HP = 100;
 export const COUNTDOWN_MS = 5000;
 export const TRADE_WINDOW_MS = 350; // この間に両者が倒れたら相打ち
-export const DETECTION_MAX_AGE_MS = 450;
 
 // interval: 次の弾まで(ms)、tolerance: 当たり判定の広さ、burst: 1回で撃つ数、spin: 回り始めるまで(ms)
 // recoil: 1発ごとの照準のはね上がりと横ぶれ(画面の短い辺に対する割合)、flight: 着弾まで(ms)、blast: 爆風の届く広さ(体の幅の何倍か)
@@ -102,7 +101,7 @@ export function findTarget(boxes, tolerance, zoom, [ax, ay] = [0.5, 0.5]) {
   for (const b of boxes) {
     const pad = b.w * tolerance;
     if (ax < b.x - pad || ax > b.x + b.w + pad || ay < b.y || ay > b.y + b.h) continue;
-    if (!best || b.score > best.score) best = b;
+    if (!best || b.y + b.h > best.y + best.h + 0.03 || (Math.abs(b.y + b.h - best.y - best.h) <= 0.03 && b.score > best.score)) best = b; // 重なっているときは、足元が下にある手前の人に当たる
   }
   if (!best) return null;
   const topVisible = best.y > 0.015; // 上端が切れていると頭の位置が分からない

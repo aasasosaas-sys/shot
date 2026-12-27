@@ -1,7 +1,7 @@
 // スマホ同士を直接つなぐ(WebRTC)。部屋を作った人が中継役になる星形の接続。
 // 接続相手を探すところだけPeerJSの公開サーバーを使う。
 /* global Peer */
-const PREFIX = 'arsabage-v3-';
+const PREFIX = 'arsabage-v4-';
 
 function options() {
   // 開発用: ?broker=9000 で手元のPeerServerを使う(localhost限定)
@@ -43,7 +43,7 @@ export class Net extends EventTarget {
     const peer = await this.open(PREFIX + code);
     this.nextId = 1;
     peer.on('connection', (conn) => {
-      const reason = refuse(this.conns.size);
+      const reason = refuse(this.conns.size, conn.metadata?.cam === true);
       if (reason) {
         conn.on('open', () => { conn.send({ t: 'refused', reason }); setTimeout(() => conn.close(), 500); });
         return;
@@ -52,12 +52,13 @@ export class Net extends EventTarget {
     });
   }
 
-  async join(code) {
+  /** cam: 監視カメラ役として入る。 */
+  async join(code, cam = false) {
     const peer = await this.open();
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('相手のスマホに直接つながりませんでした。全員を同じWi-Fi(またはテザリング)につないで、もう一度お試しください。')), 15000);
       this.addEventListener('peererror', (e) => { clearTimeout(timer); reject(e.detail); }, { once: true });
-      const conn = peer.connect(PREFIX + code, { reliable: true });
+      const conn = peer.connect(PREFIX + code, { reliable: true, metadata: { cam } });
       this.attach(conn, 'p0');
       conn.on('open', () => { clearTimeout(timer); resolve(); });
     });

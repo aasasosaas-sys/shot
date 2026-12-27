@@ -13,5 +13,7 @@ test('武器の強さが偏りすぎない(模擬戦の平均勝率)', () => {
   }
 });
 test('体に1発では、強化弾でも即死しない', () => {
-  for (const id of Object.keys(WEAPONS)) assert.ok(damageFor(id, 'body', 1, true) < MAX_HP, id);
+  // ロケットの直撃だけは例外。遅くて2発しかなく、アーマーがあれば耐えられる
+  for (const id of Object.keys(WEAPONS)) if (id !== 'rocket') assert.ok(damageFor(id, 'body', 1, true) < MAX_HP, id);
+  assert.ok(WEAPONS.rocket.mag <= 2 && damageFor('rocket', 'blast', 1, true) < 60);
 });

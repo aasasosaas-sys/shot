@@ -8,14 +8,20 @@ const fileset = {
 };
 let detector = null;
 let delegate = 'GPU';
+let wide = false; // 監視カメラ用
+let large = false; // 遅いが、遠くの小さな人まで見つかる大きいモデルを使う
 
+let factory = null;
 async function create(kind) {
   delegate = kind;
+  // 読み込みは2回目から省かれるのに、中身は使うたびに消される。作り直せるよう、控えておいて渡す
+  if (!factory) { await import(fileset.wasmLoaderPath); factory = self.ModuleFactory; }
+  self.ModuleFactory = factory;
   detector = await ObjectDetector.createFromOptions(fileset, {
-    baseOptions: { modelAssetPath: at('../models/efficientdet_lite0.tflite'), delegate: kind },
+    baseOptions: { modelAssetPath: at(`../models/efficientdet_lite${large ? 2 : 0}.tflite`), delegate: kind },
     runningMode: 'IMAGE',
-    scoreThreshold: 0.35,
-    maxResults: 5,
+    scoreThreshold: wide ? 0.3 : 0.35,
+    maxResults: wide ? 14 : 5,
     categoryAllowlist: ['person'],
   });
   // 空打ちで初回の遅れをなくし、ついでに速度を測る
@@ -43,16 +49,22 @@ async function createFastest() {
 
 self.onmessage = async ({ data }) => {
   if (data.type === 'init') {
+    wide = data.wide === true; large = wide || data.far === true;
     try {
-      if (data.cpu) await create('CPU');
-      else await createFastest();
+      const start = () => (data.cpu ? create('CPU') : createFastest());
+      // 撃つ人のスマホでは速さも大事なので、遅い端末では小さいモデルに戻す
+      if ((await start()) > 70 && large && !wide) { large = false; detector.close(); await start(); }
       self.postMessage({ type: 'ready', delegate });
     } catch (e) {
       self.postMessage({ type: 'error', message: String(e?.message ?? e) });
     }
     return;
   }
-  const { bitmap, time, zoom } = data;
+  const { bitmap, bitmaps, time, zoom } = data;
+  if (bitmaps) { const tiles = []; for (const b of bitmaps) tiles.push(await find(b)); self.postMessage({ type: 'boxes', tiles, time, zoom }); return; }
+  self.postMessage({ type: 'boxes', boxes: await find(bitmap), time, zoom });
+};
+async function find(bitmap) {
   const { width, height } = bitmap;
   let boxes = [];
   try {
@@ -65,5 +77,5 @@ self.onmessage = async ({ data }) => {
     if (delegate === 'GPU') await create('CPU').catch(() => {});
   }
   bitmap.close();
-  self.postMessage({ type: 'boxes', boxes, time, zoom });
-};
+  return boxes;
+}

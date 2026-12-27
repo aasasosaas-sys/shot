@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newCollection, restore, draw, toggleDeck, equipSlot, RARITY, PITY, PRIZES, CHEST_WEAPONS, DECK_MAX } from '../js/collection.js';
+import { newCollection, restore, draw, toggleDeck, toggleItem, equipSlot, RARITY, PITY, PRIZES, CHEST_WEAPONS, DECK_MAX } from '../js/collection.js';
 import { WEAPONS } from '../js/rules.js';
 
 function rng(seed) { return () => { seed = (seed * 48271) % 2147483647; return seed / 2147483647; }; }
@@ -35,6 +35,12 @@ test('壊れた保存データでも始められる', () => {
   for (const t of [null, '', '{', '5', '{"coins":"x","owned":5,"skins":null}']) assert.deepEqual(restore(t), newCollection());
   const c = restore('{"coins":50,"owned":["skin:gold","skin:none"],"deck":["railgun","smg"],"loadout":["railgun","rifle"],"skins":{"rifle":"gold","sniper":"galaxy"}}');
   assert.deepEqual([c.coins, c.owned, c.deck, c.skins, c.loadout], [50, ['skin:gold', 'weapon:smg'], ['smg'], { rifle: 'gold' }, ['rifle', 'pistol']]);
+});
+test('宝箱の装備は選べるが、4種類より減らせない', () => {
+  let c = newCollection(); for (const id of ['medkit', 'armor', 'boost', 'rapid']) c = toggleItem(c, id);
+  assert.deepEqual(c.items, ['boost', 'rapid', 'regen', 'steady'].filter((x) => c.items.includes(x))); assert.equal(c.items.length, 4);
+  assert.ok(toggleItem(c, 'radar').items.includes('radar')); assert.equal(toggleItem(c, 'legend'), c);
+  assert.deepEqual(restore(JSON.stringify(c)).items, c.items); assert.equal(restore('{"items":["medkit"]}').items.length, 6);
 });
 test('装備の入れ替え。同じ武器を両方には持てない', () => {
   assert.deepEqual(equipSlot(newCollection(), 0, 'sniper').loadout, ['sniper', 'pistol']);

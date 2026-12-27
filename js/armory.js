@@ -1,6 +1,6 @@
 // ホームの展示台と、武器庫(装備・見た目・宝箱・ガチャ)。
-import { WEAPONS, BASE_WEAPONS, weaponStats } from './rules.js';
-import { SKINS, CHEST_WEAPONS, RARITY, PRICE, PRICE_TEN, PITY, DECK_MAX, restore, draw, toggleDeck, equipSlot } from './collection.js';
+import { WEAPONS, BASE_WEAPONS, LOOT, ITEMS, ITEMS_MIN, weaponStats } from './rules.js';
+import { SKINS, CHEST_WEAPONS, RARITY, PRICE, PRICE_TEN, PITY, DECK_MAX, restore, draw, toggleDeck, toggleItem, equipSlot } from './collection.js';
 import { setThumbnail, thumbUrl } from './thumbs.js';
 import { sfx, unlockAudio } from './audio.js';
 
@@ -16,6 +16,7 @@ function save(next) {
   for (const el of document.querySelectorAll('.coins')) el.textContent = data.coins.toLocaleString('ja-JP');
 }
 export const deck = () => data.deck;
+export const items = () => data.items;
 export const loadout = () => data.loadout;
 export const skinOf = (weapon) => data.skins[weapon] ?? 'standard';
 export const earn = (coins) => save({ ...data, coins: data.coins + coins });
@@ -103,7 +104,8 @@ function render() {
     const all = Object.keys(SKINS).length, have = Object.entries(SKINS).filter(([id, s]) => !s.rarity || data.owned.includes(`skin:${id}`)).length;
     $('skinCount').textContent = `${have} / ${all}`;
   } else if (tab === 'chest') {
-    $('deckCount').textContent = `${data.deck.length} / ${DECK_MAX}`;
+    $('deckCount').textContent = `${data.deck.length} / ${DECK_MAX}`; $('itemCount').textContent = `${data.items.length} / ${ITEMS.length}`;
+    $('itemList').replaceChildren(...ITEMS.map((id) => { const b = el('button', 'item'), on = data.items.includes(id); b.type = 'button'; b.setAttribute('aria-pressed', on); b.append(el('b', '', LOOT[id].name), el('small', '', LOOT[id].note)); b.onclick = () => { const next = toggleItem(data, id); $('itemNote').textContent = next === data ? `最低${ITEMS_MIN}種類は残してください。` : ''; save(next); render(); }; return b; }));
     $('deckList').replaceChildren(...Object.entries(CHEST_WEAPONS).map(([id, rarity]) => {
       const on = data.deck.includes(id), owned = data.owned.includes(`weapon:${id}`), w = WEAPONS[id];
       return card({ name: w.name, weapon: id, skin: skinOf(id), rarity, sub: `弾${w.mag} 威力${w.body}`, on, locked: !owned, badge: on ? '投入中' : '', click: () => { shown = id; const next = toggleDeck(data, id); $('deckNote').textContent = next === data ? `入れられるのは${DECK_MAX}つまでです。先にどれかを外してください。` : ''; save(next); render(); } });
@@ -113,7 +115,7 @@ function render() {
     $('pity').textContent = `あと${PITY - data.sinceSSR}回以内にSSR確定`;
   }
 }
-for (const b of document.querySelectorAll('[data-tab]')) b.onclick = () => { if (busy) return; tab = b.dataset.tab; if (tab !== 'skin' && tab !== 'gear') shown = tab === 'chest' ? data.deck[0] ?? shown : shown; if (tab === 'gear') shown = data.loadout[slot]; $('deckNote').textContent = ''; render(); };
+for (const b of document.querySelectorAll('[data-tab]')) b.onclick = () => { if (busy) return; tab = b.dataset.tab; if (tab !== 'skin' && tab !== 'gear') shown = tab === 'chest' ? data.deck[0] ?? shown : shown; if (tab === 'gear') shown = data.loadout[slot]; $('deckNote').textContent = $('itemNote').textContent = ''; render(); };
 
 async function pull(count) {
   unlockAudio();

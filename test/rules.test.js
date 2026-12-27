@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { findTarget, damageFor, sidesAlive, startBlocker, normalizeCode, makeCode, drawLoot, applyDamage } from '../js/rules.js';
+import { findTarget, inBlast, addRecoil, easeRecoil, WEAPONS, damageFor, sidesAlive, startBlocker, normalizeCode, codeFromQr, makeCode, drawLoot, applyDamage } from '../js/rules.js';
 
 const box = (x, y, w, h, score = 0.9) => ({ x, y, w, h, score });
 
@@ -18,6 +18,16 @@ test('ショットガンは判定が広いぶん遠いと弱い', () => {
   assert.ok(findTarget(near, 0.15, 1));
   assert.equal(findTarget(near, -0.1, 1), null);
   assert.ok(damageFor('shotgun', 'body', 0.9) > damageFor('shotgun', 'body', 0.2));
+});
+test('反動で照準が上がり、時間で戻る', () => {
+  const at = { x: 0, y: 0 }; for (let i = 0; i < 6; i++) addRecoil(at, 'rifle', () => 0.5); assert.ok(at.y > 0.05);
+  const b = [box(0.4, 0.44, 0.2, 0.5)]; assert.equal(findTarget(b, 0, 1, [0.5, 0.5 - at.y]), null); assert.ok(findTarget(b, 0, 1));
+  easeRecoil(at, 2); assert.deepEqual(at, { x: 0, y: 0 }); assert.ok(Object.values(WEAPONS).every((w) => w.recoil.length === 2));
+});
+test('爆風は近くの人にも届くが、離れた人や奥の人には届かない', () => {
+  const direct = box(0.4, 0.2, 0.2, 0.6), beside = box(0.65, 0.2, 0.2, 0.6), far = box(0.95, 0.2, 0.05, 0.6), behind = box(0.62, 0.4, 0.06, 0.2);
+  assert.deepEqual(inBlast([direct, beside, far, behind], 1.6, direct), [beside]); assert.deepEqual(inBlast([beside], 0.5), []);
+  assert.equal(damageFor('rifle', 'blast', 1), 0); assert.ok(damageFor('rocket', 'blast', 1) < damageFor('rocket', 'body', 1));
 });
 test('不正な武器やサイズで壊れない', () => {
   assert.equal(damageFor('constructor', 'body', 1), 0);
@@ -44,6 +54,8 @@ test('部屋コード', () => {
   assert.equal(normalizeCode(' abc-234 '), 'ABC234');
   assert.equal(normalizeCode('ABC23'), null);
   assert.ok(normalizeCode(makeCode()));
+  assert.equal(codeFromQr('https://example.com/shot/?debug=1#room=ABC234'), 'ABC234'); assert.equal(codeFromQr('abc234'), 'ABC234');
+  for (const t of ['https://example.com/', 'WIFI:S:home;;', 'https://example.com/#room=x', '', null]) assert.equal(codeFromQr(t), null);
 });
 test('宝箱の中身は役に立つものだけ', () => {
   for (let r = 0; r < 1; r += 0.01) {
@@ -51,6 +63,8 @@ test('宝箱の中身は役に立つものだけ', () => {
     assert.notEqual(drawLoot(() => r, { hp: 50, armor: 50 }), 'armor');
   }
   assert.equal(drawLoot(() => 0.999, { hp: 50, armor: 0 }), 'legend');
+  const got = new Set(Array.from({ length: 300 }, (_, i) => drawLoot(() => i / 300, { hp: 50, armor: 0 }, ['smg'], ['vamp', 'radar', 'boost', 'rapid'])));
+  assert.deepEqual([...got].sort(), ['boost', 'legend', 'rapid', 'vamp', 'weapon:smg']); // レーダーは使える部屋でだけ出る
 });
 test('アーマーが先に減る。強化弾は1.25倍', () => {
   assert.deepEqual(applyDamage(100, 50, 65), { hp: 85, armor: 0 });

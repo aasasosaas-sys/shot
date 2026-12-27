@@ -1,10 +1,11 @@
 // 「撃った相手が誰か」を当てる方式の比較実験。 node test/sim/compare.js
 // 乱数の種は、設定の調整に使ったもの(1〜10)とは別にしている。誤差の大きさは仮定値。実機の成績ではなく、方式どうしの優劣を見るためのもの。
 import { Locator, wrap } from '../../js/locate.js';
+import { lineup as lineUp, register } from '../../js/field.js';
 
 function rng(seed) { return () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
-export function trial({ tuning, noise = 1, seed, n = 4, size = 15, seconds = 120, method, colorGap = 0, lineup = true }) {
+export function trial({ tuning, noise = 1, seed, n = 4, size = 15, seconds = 120, method, colorGap = 0, lineup = true, cams = 0, wide = 0.58, info = {} }) {
   const R = rng(seed), G = () => Math.sqrt(-2 * Math.log(1 - R())) * Math.cos(2 * Math.PI * R());
   const DT = 0.1, ids = Array.from({ length: n }, (_, i) => `p${i}`);
   const ps = ids.map((id, i) => ({
@@ -13,7 +14,21 @@ export function trial({ tuning, noise = 1, seed, n = 4, size = 15, seconds = 120
     gps: { x: G() * 5, y: G() * 5 }, side: 0,
   }));
   const loc = method.locator ? new Locator(method.locator, tuning) : null; // 全端末が同じデータを共有するので1つで足りる
-  loc?.reset(ids, lineup ? undefined : 0.35);
+  // 監視カメラ役のスマホ。1台目は整列した人たちの正面、2台目以降は横や後ろに置く。画角の個体差つき
+  const eyes = Array.from({ length: cams }, (_, i) => { const at = [0, Math.PI / 2, Math.PI, -Math.PI / 2][i], r = size * 0.62; return { id: `c${i}`, x: Math.sin(at) * r, y: Math.cos(at) * r, h: wrap(at + Math.PI), scale: 1 + G() * 0.05, frames: [], samples: [], sent: false }; });
+  const tall = ps.map(() => 1 + G() * 0.06);
+  const watch = (c) => {
+    const seen = ps.map((q, i) => { const dx = q.x - c.x, dy = q.y - c.y; return { truth: q.id, d: Math.hypot(dx, dy) / tall[i], off: wrap(Math.atan2(dx, dy) - c.h) }; }).filter((b) => Math.abs(b.off) < wide && b.d > 0.8 && b.d < 24 && R() > 0.1 * noise);
+    return seen.filter((b) => !seen.some((o) => o !== b && o.d < b.d && Math.abs(o.off - b.off) < 0.35 / b.d)).map((b) => ({ truth: b.truth, off: b.off, color: Object.fromEntries(ps.map((o) => [o.id, 0.85 + (o.id === b.truth ? colorGap : 0) + G() * 0.04])), bearing: b.off * c.scale + G() * 0.015 * noise, dist: b.d * Math.exp(G() * 0.12 * noise) }));
+  };
+  loc?.reset(ids, lineup ? undefined : 0.35, eyes.map((c) => c.id));
+  if (eyes.length && lineup) {
+    const fix = lineUp(ids, Array.from({ length: 40 }, () => watch(eyes[0]).map((b) => [b.bearing, b.dist])));
+    // 整列は、カメラを指して合わせる。向きのずれは、その方向からの誤差になる
+    for (const p of ps) p.bias += wrap(-Math.atan2(eyes[0].x - p.x, eyes[0].y - p.y));
+    info.lined = !!fix;
+    if (fix) { loc.place('c0', fix.cam, 0.4, 0.03); for (const p of fix.people) loc.place(p.id, p, 0.5, 0.06); }
+  }
   let right = 0, total = 0;
   for (let step = 0; step < seconds / DT; step++) {
     const t = step * DT;
@@ -28,6 +43,13 @@ export function trial({ tuning, noise = 1, seed, n = 4, size = 15, seconds = 120
       p.yaw = wrap(p.h + p.bias + p.drift * t + G() * 0.03 * noise);
       while (p.walked > 0.7) { p.walked -= 0.7; p.steps += 0.7 * p.stride; }
       p.gps.x += -p.gps.x * 0.002 + G() * 0.3; p.gps.y += -p.gps.y * 0.002 + G() * 0.3;
+    }
+    if (step % 2 === 0) for (const c of eyes) {
+      const boxes = watch(c); loc.observe(c.id, boxes, 0, t * 1000);
+      if (loc.placed.has(c.id)) { for (const b of boxes) { info.all = (info.all ?? 0) + 1; if (b.who === b.truth) info.ok = (info.ok ?? 0) + 1; } continue; }
+      if (step % 6 || !boxes.length) continue;
+      c.samples.push({ seen: boxes.map((b) => [b.bearing, b.dist]), people: ids.map((id) => { const s = loc.spot(id); return [s.x, s.y]; }) }); if (c.samples.length > 40) c.samples.shift();
+      if (step % 24 === 0) { const m = register(c.samples, R); if (m) { loc.place(c.id, m, 0.5, 0.05); (info.found ??= []).push(+t.toFixed(0)); } }
     }
     for (const p of ps) {
       const boxes = [];
@@ -71,7 +93,7 @@ export function accuracy(method, opts, trials = 30, first = 1) {
 }
 
 if (process.argv[1]?.endsWith('compare.js')) {
-  const cases = { '同じ服/4人/15m': {}, '少し違う/4人/15m': { colorGap: 0.05 }, '違う服/4人/15m': { colorGap: 0.4 }, '同じ服/4人/7m': { size: 7 }, '同じ服/8人/20m': { n: 8, size: 20 }, '同じ服/整列なし': { lineup: false }, '同じ服/誤差1.5倍': { noise: 1.5 } };
+  const cases = { '同じ服/4人/15m': {}, '少し違う/4人/15m': { colorGap: 0.05 }, '違う服/4人/15m': { colorGap: 0.4 }, '同じ服/4人/7m': { size: 7 }, '同じ服/8人/20m': { n: 8, size: 20 }, '同じ服/整列なし': { lineup: false }, '同じ服/誤差1.5倍': { noise: 1.5 }, '同じ服/4人/監視カメラ1台': { cams: 1 }, '同じ服/4人/監視カメラ2台': { cams: 2 }, '同じ服/8人/広角1台(3台を横に並べる)': { n: 8, size: 20, cams: 1, wide: 1.4 }, '同じ服/8人/監視カメラ2台': { n: 8, size: 20, cams: 2 } };
   const only = process.argv[2]; // 条件名の一部を渡すと、その条件だけ試す
   for (const c of Object.keys(cases)) if (only && !c.includes(only)) delete cases[c];
   const rows = {};

@@ -5,7 +5,7 @@ export const RARITY = {
   SR:  { odds: 10, refund: 100 },
   SSR: { odds: 2,  refund: 300 },
 };
-import { BASE_WEAPONS } from './rules.js';
+import { BASE_WEAPONS, ITEMS, ITEMS_MIN } from './rules.js';
 
 export const PRICE = 100;
 export const PRICE_TEN = 900;
@@ -31,7 +31,7 @@ export const SKINS = {
   raden:     { name: '螺鈿',           rarity: 'SSR' },
   galaxy:    { name: '銀河',           rarity: 'SSR' },
 };
-export const CHEST_WEAPONS = { smg: 'N', magnum: 'R', lmg: 'R', laser: 'R', crossbow: 'SR', launcher: 'SR', minigun: 'SR', railgun: 'SSR' };
+export const CHEST_WEAPONS = { smg: 'N', autoshot: 'R', magnum: 'R', lmg: 'R', laser: 'R', flame: 'SR', plasma: 'SR', crossbow: 'SR', launcher: 'SR', minigun: 'SR', amr: 'SSR', rocket: 'SSR', railgun: 'SSR' };
 
 /** ガチャの中身。idは 'skin:gold' や 'weapon:lmg'。 */
 export const PRIZES = [
@@ -39,7 +39,7 @@ export const PRIZES = [
   ...Object.entries(CHEST_WEAPONS).map(([id, rarity]) => ({ id: `weapon:${id}`, rarity })),
 ];
 
-export const newCollection = () => ({ coins: 300, sinceSSR: 0, owned: ['weapon:smg'], deck: ['smg'], skins: {}, loadout: ['rifle', 'pistol'] });
+export const newCollection = () => ({ coins: 300, sinceSSR: 0, owned: ['weapon:smg'], deck: ['smg'], items: ['medkit', 'armor', 'boost', 'rapid', 'regen', 'steady'], skins: {}, loadout: ['rifle', 'pistol'] });
 
 /** 保存データを読み戻す。壊れていたり古かったりする部分は初期値に直す。 */
 export function restore(text) {
@@ -51,6 +51,7 @@ export function restore(text) {
   if (Number.isInteger(d.sinceSSR) && d.sinceSSR >= 0) c.sinceSSR = d.sinceSSR;
   if (Array.isArray(d.owned)) c.owned = PRIZES.map((p) => p.id).filter((id) => id === 'weapon:smg' || d.owned.includes(id));
   if (Array.isArray(d.deck)) c.deck = [...new Set(d.deck)].filter((w) => c.owned.includes(`weapon:${w}`)).slice(0, DECK_MAX);
+  if (Array.isArray(d.items)) { const items = ITEMS.filter((id) => d.items.includes(id)); if (items.length >= ITEMS_MIN) c.items = items; }
   for (const [w, s] of Object.entries(d.skins ?? {})) if (c.owned.includes(`skin:${s}`)) c.skins[w] = s;
   const l = d.loadout;
   if (Array.isArray(l) && l.length === 2 && l[0] !== l[1] && l.every((w) => BASE_WEAPONS.includes(w))) c.loadout = [...l];
@@ -95,6 +96,12 @@ export function draw(collection, count, random = Math.random) {
   return { collection: next, results };
 }
 
+/** 宝箱に入れる装備を付け外しする。最低の数より減るなら変えない。 */
+export function toggleItem(collection, id) {
+  const has = collection.items.includes(id);
+  if (!ITEMS.includes(id) || (has && collection.items.length <= ITEMS_MIN)) return collection;
+  return { ...collection, items: ITEMS.filter((x) => (x === id ? !has : collection.items.includes(x))) };
+}
 /** 宝箱に入れる限定武器を付け外しする。満杯なら変えない。 */
 export function toggleDeck(collection, weapon) {
   const { deck } = collection;

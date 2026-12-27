@@ -2,8 +2,9 @@
 import { DETECTION_MAX_AGE_MS } from './rules.js';
 import { standalone, isApple, browserName } from './browser.js';
 import { readSignature } from './identity.js';
+import { mergeBoxes } from './field.js';
 
-const INPUT = 384;
+const INPUT = 448; // 検出に渡す画像の大きさ
 /** カメラに求める大きさ。人の検出は縮めた画像で行うので、上げても判定は重くならない。 */
 const CAMERA = { max: [3840, 2160, 30], high: [1920, 1080, 60], light: [1280, 720, 30] };
 
@@ -19,6 +20,7 @@ export class Vision {
     this.ctx = this.ctxs.plain;
     this.latency = 100; // 撮影から検出結果が届くまでの平均(ms)
     this.busy = false;
+    this.wide = false; // 監視カメラ用。映像の全体を2つの区画に分けて調べる
     this.running = null;
     this.grow = 1; // 映像を広げて表示している倍率
     this.clock = () => performance.now(); // 画面に出ているコマの時刻
@@ -49,7 +51,11 @@ export class Vision {
     try { await Promise.race([this.video.play(), slow]); } catch (e) { this.closeCamera(); throw e; } finally { clearTimeout(timer); }
   }
 
-  loadModel(cpu) {
+  /** 監視カメラ用に切り替える。使うモデルが違うので、読み込み済みなら捨てる。 */
+  setWide(on) { if (this.wide === on) return; this.stop(); this.worker?.terminate(); this.worker = this.ready = null; this.busy = false; this.wide = on; this.result = { boxes: [], time: -Infinity, zoom: 1 }; }
+  loadModel(cpu, far = false) {
+    if (this.ready && this.far !== far && !this.running && !this.wide) { this.worker?.terminate(); this.worker = this.ready = null; this.busy = false; } // 設定で精度を変えた
+    this.far = far;
     this.ready ??= new Promise((resolve, reject) => {
       const fail = (m) => { this.ready = null; reject(new Error(`人物検出を読み込めませんでした。通信状況を確認してページを再読み込みしてください。(${m})`)); };
       this.worker = new Worker(new URL('./detector.worker.js', import.meta.url), { type: 'module' });
@@ -58,15 +64,32 @@ export class Vision {
         if (data.type === 'ready') resolve(data.delegate);
         else if (data.type === 'error') fail(data.message);
         else {
+          if (data.tiles) { this.#join(data); return; }
           // canvasには判定に使った画像がまだ残っているので、同じ瞬間の服の色を読める
           if (this.ctx === this.ctxs.read) for (const b of data.boxes) b.sig = readSignature(this.ctx, b);
           data.shown = this.shown; this.result = data; this.busy = false;
           this.latency += (performance.now() - data.time - this.latency) * 0.3;
         }
       };
-      this.worker.postMessage({ type: 'init', cpu });
+      this.worker.postMessage({ type: 'init', cpu, far, wide: this.wide });
     });
     return this.ready;
+  }
+
+  /** 区画ごとの結果を1つにまとめる。座標は短い辺を1、中央を0.5とし、長い辺の側は0〜1の外まで続く。 */
+  #join(data) {
+    const [ex, ey] = this.reach = this.cut.map((c) => c.at).reduce((m, a) => [Math.max(m[0], Math.abs(a[0])), Math.max(m[1], Math.abs(a[1]))], [0, 0]), all = [];
+    data.tiles.forEach((boxes, i) => { const { at: [ax, ay], ctx } = this.cut[i]; for (const b of boxes) { b.sig = this.readColors ? readSignature(ctx, b) : null; const edge = (v, w, a, e) => (v < 0.012 && a > -e + 1e-6) || (v + w > 0.988 && a < e - 1e-6); all.push({ ...b, x: b.x + ax, y: b.y + ay, cut: edge(b.x, b.w, ax, ex) || edge(b.y, b.h, ay, ey) }); } });
+    this.result = { boxes: mergeBoxes(all), time: data.time, zoom: 1, shown: data.time }; this.busy = false; this.latency += (performance.now() - data.time - this.latency) * 0.3;
+    this.onResult?.(this.result);
+  }
+  async #grabWide(video) {
+    const vw = video.videoWidth, vh = video.videoHeight, side = Math.min(vw, vh), over = [(vw / side - 1) / 2, (vh / side - 1) / 2], time = performance.now();
+    this.wideCtx ??= [0, 1].map(() => Object.assign(document.createElement('canvas'), { width: INPUT, height: INPUT }).getContext('2d', { willReadFrequently: true }));
+    this.cut = (over[0] + over[1] < 0.05 ? [0] : [-1, 1]).map((s, i) => ({ at: [s * over[0], s * over[1]], ctx: this.wideCtx[i] }));
+    for (const { at, ctx } of this.cut) ctx.drawImage(video, vw / 2 + (at[0] - 0.5) * side, vh / 2 + (at[1] - 0.5) * side, side, side, 0, 0, INPUT, INPUT);
+    const bitmaps = await Promise.all(this.cut.map((c) => createImageBitmap(c.ctx.canvas)));
+    this.worker.postMessage({ type: 'frame', bitmaps, time, zoom: 1 }, bitmaps);
   }
 
   /** 使わない間はカメラを止める(電池と、カメラ使用中の表示のため)。 */
@@ -85,6 +108,7 @@ export class Vision {
       // 速い端末では1秒に約28回、それ以外は20回まで。それ以上は電池と熱の無駄になる
       if (!this.busy && performance.now() - last > (this.latency < 45 ? 34 : 48) && video.videoWidth && !document.hidden) {
         this.busy = true;
+        if (this.wide) { last = performance.now(); try { await this.#grabWide(video); } catch { this.busy = false; } setTimeout(tick, 12); return; }
         const zoom = this.zoom;
         const time = last = performance.now();
         const image = this.source() ?? video, iw = image.videoWidth ?? image.width, ih = image.videoHeight ?? image.height, side = Math.min(iw, ih) / zoom;

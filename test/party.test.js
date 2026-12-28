@@ -99,3 +99,13 @@ test('離れた場所: 仲間の向きが伝わり、自分は人物に出ない
   const names = { a: 'A', b: 'B', c: 'C' }, ids = ['a', 'b', 'c'], host = new Horde({ ids, names }), guest = new Horde({ ids, self: 'b', mirror: true, names }); host.stand('c', 2, 1, 1.2); host.man('a').hp = 0; guest.apply(host.pack());
   const l = guest.people; assert.deepEqual(l.map((p) => p.name), ['A', 'C']); assert.equal(l[0].down, true); assert.ok(Math.abs(Math.sin(l[1].face) - Math.sin(1.2)) < 1e-9 && Math.abs(Math.cos(l[1].face) + Math.cos(1.2)) < 1e-9); assert.equal(new Horde({ ids }).people.length, 0);
 });
+
+test('歩いている途中で、進む向きがひっくり返らない', () => {
+  const d = new Horde({ random: () => 0.5 }), m = d.me, at = (id, z) => ({ id, type: 'walker', x: 0, z, rise: 1, dead: 0, hp: 60 });
+  d.zombies = [at(1, -2), at(2, 2.5)]; // 前に近い1体、後ろに少し遠い1体
+  const seen = [];
+  for (let i = 0; i < 4; i++) { d.step('me', 0, 0.66); d.time += 0.5; seen.push(m.z); }
+  assert.ok(seen.every((z, i) => z > (seen[i - 1] ?? 0)), `下がり続ける ${seen}`);
+  d.time += 2; d.zombies = [at(3, m.z + 1.5)]; const z = m.z; d.step('me', 0, 0.66);
+  assert.ok(m.z < z, '止まったあとは、向きを選び直す');
+});

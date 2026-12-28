@@ -269,14 +269,16 @@ export class Horde extends Drill {
   #finish() { this.over = true; this.emit('end', { finished: true }); }
   /**
    * 歩いた分だけ動く。歩数からは方向が分からないので、スマホの向き(yaw)に沿って、
-   * 近い敵がいればそこから離れる側へ、いなければ前へ進んだとみなす。動いた距離を返す。
+   * 近い敵がいればそこから離れる側へ、いなければ前へ進んだとみなす。
+   * 歩き続けている間は、囲まれても行ったり来たりしないよう、それまで進んでいた方向を保つ。動いた距離を返す。
    */
   step(id, yaw, length) {
     const m = this.man(id); if (this.over || !m?.hp) return 0;
     const fx = Math.sin(yaw), fz = -Math.cos(yaw); let near = null, d = WARY;
     for (const z of this.zombies) { if (z.dead) continue; const e = Math.hypot(z.x - m.x, z.z - m.z); if (e < d) { d = e; near = z; } }
-    const way = near && (near.x - m.x) * fx + (near.z - m.z) * fz > 0 ? -1 : 1, go = Math.max(length * TIRED, Math.min(length, m.wind));
-    m.wind = Math.max(0, m.wind - length); m.stepped = this.time; m.x += fx * go * way; m.z += fz * go * way;
+    const going = m.course && this.time - m.stepped < 0.9, back = going ? m.course[0] * fx + m.course[1] * fz < 0 : near && (near.x - m.x) * fx + (near.z - m.z) * fz > 0;
+    const way = back ? -1 : 1, go = Math.max(length * TIRED, Math.min(length, m.wind));
+    m.wind = Math.max(0, m.wind - length); m.stepped = this.time; m.course = [fx * way, fz * way]; m.x += fx * go * way; m.z += fz * go * way;
     return go;
   }
   /** ほかの端末から届いた、その人の位置。 */

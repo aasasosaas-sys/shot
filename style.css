@@ -68,7 +68,7 @@ input[type=range]{width:100%;min-width:0;height:36px;margin:0;accent-color:var(-
 #gyroHelp{padding:14px 18px;border-radius:8px;background:var(--raise);font-size:14px}#gyroHelp strong{font:900 18px/1.5 var(--disp)}#gyroHelp ol{margin:6px 0 0;padding-left:1.4em}
 #aimList{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:6px}#aimList input{position:absolute;opacity:0}#aimList span{display:grid;align-content:center;min-height:54px;padding:4px 12px;border-radius:6px;background:var(--raise);font-weight:800;font-size:14px;line-height:1.35;cursor:pointer}#aimList small{font-size:11px;font-weight:600;color:var(--mute)}
 #aimList :checked+span{background:var(--text);color:var(--ink)}#aimList :checked+span small{color:inherit}#aimList :focus-visible+span{outline:2px solid var(--hot);outline-offset:2px}#aimNote{min-height:3.4em}#resultAdvice{grid-column:1/-1;font-size:14px;margin-top:8px}#resultAdvice:empty{display:none}
-.range:not(.editing) :is(#reload,#swap,#ammo),.hold:not(.editing) #fire{display:none}
+.duel:not(.editing) :is(#aim,#chest),.range:not(.editing) :is(#reload,#swap,#ammo),.hold:not(.editing) #fire{display:none}
 
 /* カード */
 #slots{display:grid;grid-template-columns:1fr 1fr;gap:8px}.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:8px}
@@ -216,3 +216,4 @@ body:not(.live) #view,body:not(.live) #cam,body:not(.live) #gun{visibility:hidde
 .linked #linkFire.on{background:var(--hot);color:var(--ink)}
 @media (orientation:landscape){#faceScan{flex-direction:row;align-items:flex-end}#faceView{left:30%;right:26%;width:44%}#faceScan p{width:28%;align-self:center;padding:10px 12px}#faceScan div{flex-direction:column-reverse;width:24%}#faceScan button{padding:0 10px}}
 body.dimmed #watch::after{content:'省電力で画面を暗くしています。動作は続いています。触ると戻ります';position:fixed;inset:0;z-index:9;display:grid;place-items:center;background:#000;color:#777;font-size:14px;text-align:center;padding:20px}
+#game,#aimPick{gap:1px}#game span,#aimPick span{font-size:13.5px;padding:0 2px;text-align:center}#aimPick span{font-size:12px;letter-spacing:-.03em;white-space:nowrap}#gameNote{margin:0}.versus #score{grid-template-columns:minmax(0,72px) 78px 78px minmax(0,72px)}

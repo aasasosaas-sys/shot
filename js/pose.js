@@ -97,6 +97,8 @@ export class Pose {
   /** 映像を先回りさせてよいか。遅れを測れていない端末では、かえってずれるので使わない。 */
   get leads() { return this.sensed && this.sync.trusted && this.#shown !== null && performance.now() - this.#shown < 400; }
   get forward() { return this.back.map((v) => -v); }
+  /** 映像に合わせて遅らせない、いま実際に向いている方向。早さを競うときの判定に使う。 */
+  get actual() { return this.sensed ? spin(this.#log.at(-1).m.map((r) => r[2]), this.#zero).map((v) => -v) : this.forward; }
   get yaw() { return headingOf(this.back); }
   /** カメラの焦点距離(映像の短い辺に対する割合)。 */
   get focal() { return this.#focal; }

@@ -73,6 +73,8 @@ export const sfx = {
   coin(i = 0) { tone(1319, 1319, 0.05, 0.14, 'square', i * 0.07); tone(1976, 1976, 0.12, 0.14, 'square', i * 0.07 + 0.05); },
   hurt() { burst(0.2, 700, 0.8); tone(140, 60, 0.2, 0.5, 'sawtooth'); },
   tick() { tone(700, 690, 0.1, 0.2, 'square'); },
+  /** 早撃ちの合図の鐘。 */
+  bell() { tone(1760, 1750, 0.9, 0.4, 'sine'); tone(2637, 2620, 0.6, 0.25, 'sine'); burst(0.05, 7000, 0.4, 'highpass'); },
   go() { tone(1050, 1040, 0.45, 0.25, 'square'); },
   chest() { tone(880, 1320, 0.12, 0.2, 'sine'); tone(1320, 1760, 0.2, 0.2, 'sine', 0.12); },
   open() { burst(0.3, 900, 0.3, 'bandpass'); },

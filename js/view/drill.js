@@ -135,7 +135,7 @@ export class DrillView {
   /** 始める前に使う部品を作っておく。途中で画面が止まらないように。 */
   prepare(drill, renderer) {
     this.clear(); this.floor.visible = drill.kind === 'zombie'; // 遠い球は、床より低い方向にも出る
-    if (drill.kind === 'zombie') { this.looks ??= LOOKS.map((l, i) => zombieParts(l, i * 7.3 + 1)); while (this.pool.length < 6) this.pool.push(this.#makeZombie()); for (const z of this.pool) { this.scene.add(z.root, z.shadow, z.hole); z.root.position.set(0, 0, -4); } }
+    if (drill.kind === 'zombie') { this.looks ??= LOOKS.map((l, i) => zombieParts(l, i * 7.3 + 1)); while (this.pool.length < 4 + 2 * Math.min(3, drill.crew)) this.pool.push(this.#makeZombie()); for (const z of this.pool) { this.scene.add(z.root, z.shadow, z.hole); z.root.position.set(0, 0, -4); } }
     else { while (this.platePool.length < 6) this.platePool.push(this.#makePlate()); for (const p of this.platePool) { this.scene.add(p.root); p.root.position.set(0, 1, -5); } this.#walls(drill); }
     this.camera.matrix.setPosition(0, EYE, 0); this.camera.matrixWorldNeedsUpdate = true; renderer.render(this.scene, this.camera);
     for (const o of [...this.pool, ...this.platePool]) this.#away(o);
@@ -174,7 +174,7 @@ export class DrillView {
     let v = this.zombies.get(z.id);
     if (!v) { v = this.pool.pop() ?? this.#makeZombie(); v.root.traverse((o) => { if (o.isMesh) o.geometry = this.looks[z.look][o.userData.part]; }); v.home = [z.x, z.z]; this.scene.add(v.root, v.shadow, v.hole); this.zombies.set(z.id, v); this.burst([z.x, 0.05, z.z], 14, ['#4a3c2d', '#2a2119', '#6f5b44'], { size: 0.045, up: 1.9, speed: 0.9 }); }
     const { root, j, mat } = v, s = z.scale, hurt = clamp01(1 - (now - z.hurt) / 0.28), dead = z.dead ? now - z.dead : 0, fall = z.dead ? ease(clamp01(dead / 0.55)) : 0, sink = z.dead ? clamp01((dead - 1) / 0.8) : 0, up = 1 - ease(z.rise), w = z.walk, run = z.type === 'runner' ? 1.35 : 1, bite = clamp01(1 - (now - z.bit) / 0.45), close = z.biteAt && !z.dead ? clamp01(1 - (z.biteAt - now) / 0.35) * (z.biteAt > now ? 1 : 0) : 0;
-    root.scale.setScalar(s); root.position.set(z.x, -(1 - z.rise) * 1.8 * s - sink * 0.6, z.z); root.rotation.set(0, 0, 0); root.rotation.order = 'YXZ'; root.rotation.y = Math.atan2(-z.x, -z.z); root.rotation.x = -fall * 1.5;
+    root.scale.setScalar(s); root.position.set(z.x, -(1 - z.rise) * 1.8 * s - sink * 0.6, z.z); root.rotation.set(0, 0, 0); root.rotation.order = 'YXZ'; root.rotation.y = z.face; root.rotation.x = -fall * 1.5;
     const sway = Math.sin(w) * 0.09, wave = Math.sin(now * 1.7 + z.id);
     j.hip.position.y = 0.94 - Math.abs(Math.sin(w)) * 0.02; j.torso.rotation.set(0.1 * run - hurt * 0.3 + bite * 0.35, sway * 0.7 + hurt * 0.25 * (z.id % 2 ? 1 : -1), sway * 0.6);
     j.head.rotation.set(-0.08 - hurt * 0.3 + wave * 0.05, -sway * 0.5, 0.16 * (z.id % 2 ? 1 : -1) + wave * 0.06); j.jaw.rotation.x = 0.25 + 0.16 * Math.sin(now * 3 + z.id) + Math.max(bite, close) * 0.35;
@@ -194,9 +194,9 @@ export class DrillView {
     v.mat.color.set(t.on ? 0x2fe07a : 0xff4d12); v.mat.emissive.set(t.on ? 0x12b050 : 0xff3a00); // 照準が合っている間は緑
   }
   /** 状態に合わせて配置する。pose: 目の位置と向き、fov: 縦の画角(度)。 */
-  sync(drill, pose, fov, aspect, dt) {
+  sync(drill, pose, fov, aspect, dt, eye = [pose.x, EYE, 0]) {
     this.time += dt; const now = drill.time, c = this.camera, V = (a) => new T.Vector3(...a);
-    c.matrix.makeBasis(V(pose.right), V(pose.up), V(pose.back)).setPosition(pose.x, EYE, 0); c.matrixWorldNeedsUpdate = true; c.fov = fov; c.aspect = aspect; c.updateProjectionMatrix();
+    c.matrix.makeBasis(V(pose.right), V(pose.up), V(pose.back)).setPosition(...eye); this.floor.position.set(eye[0], 0, eye[2]); c.matrixWorldNeedsUpdate = true; c.fov = fov; c.aspect = aspect; c.updateProjectionMatrix();
     const [list, shown, pool, draw] = drill.kind === 'zombie' ? [drill.zombies, this.zombies, this.pool, (z) => this.#zombie(z, now)] : [drill.targets, this.plates, this.platePool, (t) => this.#plate(t, now)];
     for (const o of list) draw(o);
     for (const [id, v] of shown) if (!list.some((o) => o.id === id)) { this.#away(v); shown.delete(id); pool.push(v); }

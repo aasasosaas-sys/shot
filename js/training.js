@@ -1,5 +1,6 @@
 // 練習モードの進行。ルール(drill.js)、向き(pose.js)、3D表示(view/drill.js)をつなぐ。
 import { AIMS, Range, Horde, EYE, BEST_BONUS, drillCoins, cleanBest } from './drill.js';
+import { Draw } from './duel.js';
 import { Pose } from './pose.js';
 import { sfx } from './audio.js';
 import { haptic } from './haptics.js';
@@ -66,12 +67,16 @@ export class Training {
   pose = new Pose(); drill = null; #paid = true;
   /** 3D表示を読み込んでおく。 */
   async load(gun) { this.gun = gun; const { DrillView } = await import('./view/drill.js'); this.view ??= new DrillView(gun.scene.environment); }
-  begin(kind) {
-    this.drill = kind === 'zombie' ? new Horde() : new Range({ dist: Number(chosen('dist')), aim: chosen('aim') });
-    this.#paid = false; this.kick = [0, 0]; this.pose.onFrame = (video, now) => this.backdrop.draw(video, now); this.view.prepare(this.drill, this.gun.renderer); this.gun.world = this.view;
+  /** room: 部屋で遊ぶときの条件。渡さなければ1人の練習。 */
+  begin(kind, room = null) {
+    this.drill = kind === 'zombie' ? new Horde(room ?? {}) : kind === 'duel' ? new Draw(room) : new Range(room ?? { dist: Number(chosen('dist')), aim: chosen('aim') });
+    this.#paid = !!room; const me = this.drill.me; this.seat = me ? [me.x, me.z] : [0, 0]; this.kick = [0, 0]; this.pose.onFrame = (video, now) => this.backdrop.draw(video, now); this.view.prepare(this.drill, this.gun.renderer); this.gun.world = this.view;
   }
-  go() { if (this.drill.kind === 'zombie') this.drill.all = this.pose.moves; }
-  get eye() { return [this.pose.x, EYE, 0]; }
+  go() { if (this.drill.kind === 'zombie' && !this.#paid) this.drill.all = this.pose.moves; }
+  seat = [0, 0]; // 歩いて動いた先。画面が跳ばないよう、少し遅れてついていく
+  /** 1歩あるいた。 */
+  walk(length) { return this.drill.step(this.drill.self, this.pose.yaw, length); }
+  get eye() { return [this.pose.x + this.seat[0], EYE, this.seat[1]]; }
   kick = [0, 0]; // 反動で照準がずれている角度(右, 上)
   /** 照準の向き。 */
   get aim() {
@@ -80,7 +85,7 @@ export class Training {
     const d = f.map((v, i) => v + right[i] * Math.tan(a) + up[i] * Math.tan(b)), l = Math.hypot(...d); return d.map((v) => v / l);
   }
   /** 照準の先に何かいるか。 */
-  aimed(weapon) { if (this.drill.over) return false; return this.drill.find(this.eye, this.aim, weapon) !== null; }
+  aimed(weapon) { if (this.drill.over) return false; if (this.drill.kind === 'duel') return this.drill.aimed(this.pose.actual); return this.drill.find(this.eye, this.aim, weapon) !== null; }
   shoot(weapon) {
     const hit = this.drill.shoot(this.eye, this.aim, weapon);
     if (hit) {
@@ -98,10 +103,11 @@ export class Training {
     pose.see(video);
     this.backdrop.steer(pose, video, dt);
     if (drill.aim === 'cover' && !centering) pose.watch(video, performance.now());
-    if (running) drill.update(dt, this.eye, pose.forward);
+    if (running) drill.update?.(dt, this.eye, pose.forward);
+    if (drill.me) { const k = 1 - Math.exp(-dt * 7); this.seat = [drill.me.x, drill.me.z].map((v, i) => this.seat[i] + (v - this.seat[i]) * k); }
     this.view.scene.environment = this.gun.scene.environment; // 描画が失われて復帰すると、作り直されている
-    this.view.sync(drill, pose, fov, aspect, dt);
-    const events = drill.drain();
+    this.view.sync(drill, pose, fov, aspect, dt, this.eye);
+    const events = running ? drill.drain() : []; // 始まる前の出来事は、始まってから知らせる
     for (const e of events) if (e.type === 'break') { this.view.burst(e.at, 14, ['#2fe07a', '#c4ffd9', '#12b050'], { size: 0.05 * Math.sqrt(drill.dist / 5), speed: 2.4 }); sfx.pop(); }
     return events;
   }

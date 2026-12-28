@@ -189,8 +189,8 @@
       </article>
       <article>
         <h3>ゾンビ</h3><span id="zombieBest" class="count"></span>
-        <p class="note">いまいる部屋の床からゾンビが出てきます。その場で回りながら、近づかれる前に倒します。頭を撃つと大ダメージ。倒すほど次の波が激しくなります。</p>
-        <p class="note">歩き回らずに遊べます。周りの物を片付けてから始めてください。</p>
+        <p class="note">いまいる部屋の床からゾンビが出てきます。近づかれる前に倒します。歩くと、歩いた分だけゾンビから離れられます。頭を撃つと大ダメージ。倒すほど次の波が激しくなります。</p>
+        <p class="note">その場で回るだけでも遊べます。歩くときは、広い場所で足元と周りを見ながら。部屋を作ると、友だちと一緒に戦えます。</p>
         <button id="startZombie" class="main">ゾンビと戦う</button>
       </article>
       <article>
@@ -256,6 +256,20 @@
         <div><p>相手のアプリの「QRコードを読み取る」で読むか、コードを入力</p><output id="roomCode"></output><button id="share">招待リンクを送る</button></div>
       </div>
       <div id="voice"><button id="voiceJoin">ボイスチャットに参加</button><button id="voiceMic" hidden></button></div>
+      <fieldset id="game"><legend>遊び方</legend>
+        <label><input type="radio" name="game" value="battle" checked><span>サバゲー</span></label>
+        <label><input type="radio" name="game" value="zombie"><span>協力ゾンビ</span></label>
+        <label><input type="radio" name="game" value="gunman"><span>ガンマン</span></label>
+        <label><input type="radio" name="game" value="aim"><span>エイム対決</span></label>
+      </fieldset>
+      <p id="gameNote" class="note"></p>
+      <fieldset id="aimPick"><legend>種目</legend>
+        <label><input type="radio" name="pick" value="" checked><span>おまかせ</span></label>
+        <label><input type="radio" name="pick" value="grid"><span>グリッド</span></label>
+        <label><input type="radio" name="pick" value="motion"><span>モーション</span></label>
+        <label><input type="radio" name="pick" value="reflex"><span>反応</span></label>
+        <label><input type="radio" name="pick" value="track"><span>追いかけ</span></label>
+      </fieldset>
       <fieldset id="mode"><legend>対戦方法</legend>
         <label><input type="radio" name="mode" value="ffa" checked><span>個人戦</span></label>
         <label><input type="radio" name="mode" value="team"><span>チーム戦</span></label>

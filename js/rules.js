@@ -139,9 +139,10 @@ export const sideOf = (player, mode) => (mode === 'team' ? player.team : player.
 export const sidesAlive = (players, mode) => [...new Set(players.filter((p) => p.alive).map((p) => sideOf(p, mode)))];
 
 /** 開始できない理由。開始できるならnull。 */
-export function startBlocker(players, mode) {
+export function startBlocker(players, mode, game = 'battle') {
   if (players.length < 2) return '相手を待っています';
   if (players.some((p) => !p.ready)) return '全員の準備を待っています';
+  if (game !== 'battle') return null; // 人を見分けない遊びでは、チームも服装もいらない
   if (mode === 'team' && new Set(players.map((p) => p.team)).size < 2) return '両チームに1人以上必要です';
   // 向きセンサーが使えない人がいると位置を逆算できないので、服装だけで見分ける
   if (players.length > 2 && players.some((p) => !p.sensor) && players.some((p) => !p.sigs.length)) return '全員の服を登録してください';

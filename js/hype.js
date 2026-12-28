@@ -55,11 +55,11 @@ export function renderRank() {
 $('gift').onclick = () => { today(); const g = takeGift(p, dayOf()); if (!g) return; save(g.progress); earn(g.coins); for (let i = 0; i < 4; i++) sfx.coin(i); renderRank(); };
 
 /* ---------- 対戦の成績表 ---------- */
-/** rows: [{ name, kills, deaths, me, mvp }] */
-export function showReport(won, rows) {
+/** rows: [{ name, kills, deaths, me, mvp, text }]。list: 撃ち合い以外の遊びで出す成績 */
+export function showReport(won, rows, list = null) {
   $('report').hidden = false; $('report').className = won ? 'won' : '';
   const acc = stats.shots ? Math.round((Math.min(stats.hits, stats.shots) / stats.shots) * 100) : 0;
-  $('reportStats').replaceChildren(...[['撃破', stats.kills], ['与ダメージ', stats.dmg], ['命中率', `${acc}%`], ['頭に命中', stats.heads], ['最大連続', stats.best], ['経験値', `+${stats.xp}`]].map(([k, v], i) => { const d = el('div'); d.style.setProperty('--i', i); d.append(el('dt', '', k), el('dd', '', v)); return d; }));
-  $('reportRows').replaceChildren(...rows.map((r) => { const li = el('li', r.me ? 'me' : ''); li.append(el('span', '', r.name + (r.mvp ? ' MVP' : '')), el('b', '', `${r.kills}撃破 ${r.deaths}退場`)); return li; }));
+  $('reportStats').replaceChildren(...(list ?? [['撃破', stats.kills], ['与ダメージ', stats.dmg], ['命中率', `${acc}%`], ['頭に命中', stats.heads], ['最大連続', stats.best], ['経験値', `+${stats.xp}`]]).map(([k, v], i) => { const d = el('div'); d.style.setProperty('--i', i); d.append(el('dt', '', k), el('dd', '', v)); return d; }));
+  $('reportRows').replaceChildren(...rows.map((r) => { const li = el('li', r.me ? 'me' : ''); li.append(el('span', '', r.name + (r.mvp ? ' MVP' : '')), el('b', '', r.text ?? `${r.kills}撃破 ${r.deaths}退場`)); return li; }));
 }
 export const hideReport = () => { $('report').hidden = true; };

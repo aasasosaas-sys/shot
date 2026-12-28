@@ -56,8 +56,9 @@ test('ゾンビ: 地面の下にいる部分には当たらない', () => {
   const z = h.zombies[0]; assert.ok(z.rise < 0.1); assert.equal(h.shoot(eye, aim([z.x, -0.3, z.z]), 'rifle'), null);
 });
 test('ゾンビ: 画面の外の敵を左右別に知らせる', () => {
-  const h = new Horde({ random: rng(7) }); h.zombies = [{ angle: -1, r: 2, dead: 0 }, { angle: 1.2, r: 3, dead: 0 }, { angle: 0, r: 1.5, dead: 0 }];
-  assert.deepEqual(h.threats(0, 0.5), { left: 2, right: 3 }); assert.deepEqual(h.threats(1.2, 0.5), { left: 1.5, right: Infinity });
+  const h = new Horde({ random: rng(7) }); h.zombies = [[-1, 2], [1.2, 3], [0, 1.5]].map(([a, r]) => ({ x: Math.sin(a) * r, z: -Math.cos(a) * r, dead: 0 }));
+  const m = (t) => Object.fromEntries(Object.entries(t).map(([k, v]) => [k, Math.round(v * 1e6) / 1e6]));
+  assert.deepEqual(m(h.threats(0, 0.5)), { left: 2, right: 3 }); assert.deepEqual(m(h.threats(1.2, 0.5)), { left: 1.5, right: Infinity });
 });
 
 /** 狙いをつける時間と腕前をまねて遊ばせる。狙いは目標へ少しずつ近づき、手ぶれが乗る。 */
@@ -90,7 +91,7 @@ test('稼ぎが対戦とつり合い、種目で差がつきすぎない', () =>
   for (const [k, v] of Object.entries(rate)) assert.ok(k.startsWith('初心者') ? v >= 10 && v <= 48 : v >= 25 && v <= 60, `${k}: 1分に${v.toFixed(1)}コイン`);
 });
 test('コインに上限があり、壊れた記録は捨てる', () => {
-  assert.equal(drillCoins({ kind: 'range', aim: 'grid', score: 1e9 }), 60); assert.equal(drillCoins({ kind: 'zombie', score: 1e9 }), 250); assert.equal(drillCoins({ kind: 'range', aim: 'grid', score: 0 }), 0);
+  assert.equal(drillCoins({ kind: 'range', aim: 'grid', score: 1e9 }), 60); assert.equal(drillCoins({ kind: 'zombie', score: 1e9, load: 1 }), 250); assert.equal(drillCoins({ kind: 'range', aim: 'grid', score: 0 }), 0);
   assert.deepEqual(cleanBest('{"zombie":500,"aim-grid-5":-1,"aim-grid-7":9,"x":1,"aim-cover-10":70}'), { zombie: 500, 'aim-cover-10': 70 });
   for (const t of [null, '{', '3', 'null']) assert.deepEqual(cleanBest(t), {});
 });

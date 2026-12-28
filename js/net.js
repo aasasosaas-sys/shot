@@ -6,7 +6,10 @@ const PREFIX = 'arsabage-v6-';
 function options() {
   // 開発用: ?broker=9000 で手元のPeerServerを使う(localhost限定)
   const port = Number(new URLSearchParams(location.search).get('broker'));
-  return port ? { host: 'localhost', port, path: '/', secure: false } : {};
+  if (port) return { host: 'localhost', port, path: '/', secure: false };
+  // 別々の回線どうしでは、まず直接つなぎ、だめならPeerJSの公開中継サーバーを通す。UDPが塞がれた回線のためにTCPも試す
+  const relay = ['eu-0', 'us-0'].flatMap((s) => [`turn:${s}.turn.peerjs.com:3478`, `turn:${s}.turn.peerjs.com:3478?transport=tcp`]);
+  return { config: { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }, { urls: relay, username: 'peerjs', credential: 'peerjsp' }], sdpSemantics: 'unified-plan' } };
 }
 
 const MESSAGES = {
@@ -56,7 +59,7 @@ export class Net extends EventTarget {
   async join(code, cam = false) {
     const peer = await this.open();
     await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('相手のスマホに直接つながりませんでした。全員を同じWi-Fi(またはテザリング)につないで、もう一度お試しください。')), 15000);
+      const timer = setTimeout(() => reject(new Error('相手のスマホにつながりませんでした。Wi-Fiとモバイル通信を切り替えて、もう一度お試しください。同じ場所にいるなら、全員を同じWi-Fiにつなぐと確実です。')), 25000);
       this.addEventListener('peererror', (e) => { clearTimeout(timer); reject(e.detail); }, { once: true });
       const conn = peer.connect(PREFIX + code, { reliable: true, metadata: { cam } });
       this.attach(conn, 'p0');

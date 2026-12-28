@@ -26,14 +26,14 @@ export class Party {
   options(m) {
     const { S, training } = this.#io;
     this.#events = []; this.#moved = false; this.points = {}; if (S.round === 1) this.best = null;
-    if (S.game === 'zombie') return ['zombie', { ids: this.#ids, self: S.myId, mirror: !this.#host, all: S.players.every((p) => p.sensor) }];
+    if (S.game === 'zombie') return ['zombie', { ids: this.#ids, self: S.myId, mirror: !this.#host, all: S.players.every((p) => p.sensor), names: S.far ? Object.fromEntries(S.players.map((p) => [p.id, p.name])) : null }];
     if (S.game === 'aim') return ['range', { aim: DUEL_AIMS.includes(m.aim) ? m.aim : 'grid', dist: 5, seconds: DUEL_SECONDS, random: seeded(Number(m.seed) || 1) }];
-    return ['duel', { moves: training.pose.sensed }];
+    return ['duel', { moves: training.pose.sensed, rivals: S.far ? S.players.filter((p) => p.id !== S.myId).map(({ id, name }) => ({ id, name })) : null }];
   }
   /** カウントダウンの間に出す説明。 */
   get hint() {
     const { S, training } = this.#io;
-    if (S.game === 'zombie') return '全員で横に並び、同じ方向を向く';
+    if (S.game === 'zombie') return S.far ? '好きな方向を正面にして構える' : '全員で横に並び、同じ方向を向く';
     if (S.game === 'aim') return `${S.target}本先取 ・ ${training.drill.spec.name}: ${training.drill.hold ? '球に照準を合わせ続ける' : '出てくる球を撃つ'}`;
     return '';
   }
@@ -43,10 +43,11 @@ export class Party {
     const { S, training, toHost, announce } = this.#io, d = training.drill;
     if (S.phase !== 'fight') return;
     if (d.kind === 'zombie') {
+      if (S.far && d.me) { const yaw = training.pose.yaw; if (Math.abs(Math.atan2(Math.sin(yaw - d.me.h), Math.cos(yaw - d.me.h))) > 0.08) { if (this.#host || now - this.#movedAt >= SHARE) { d.me.h = yaw; this.#moved = true; } } }
       if (this.#host) {
         this.#events.push(...events);
         if (now - this.#sentAt >= SHARE || d.over) { this.#sentAt = now; const e = this.#events; this.#events = []; announce({ t: 'zs', p: d.pack(), e }); }
-      } else if (this.#moved && now - this.#movedAt >= SHARE && d.me) { this.#moved = false; this.#movedAt = now; toHost({ t: 'zme', x: d.me.x, z: d.me.z }); }
+      } else if (this.#moved && now - this.#movedAt >= SHARE && d.me) { this.#moved = false; this.#movedAt = now; toHost({ t: 'zme', x: d.me.x, z: d.me.z, h: d.me.h }); }
     } else if (d.kind === 'range' && (now - this.#sentAt >= SCORE_EVERY)) { this.#sentAt = now; toHost({ t: 'pt', s: Math.round(d.score) }); }
     else if (d.kind === 'duel') d.look(now, training.pose.actual);
   }
@@ -64,7 +65,7 @@ export class Party {
   get status() {
     const { S, training } = this.#io, d = training.drill;
     if (d.kind !== 'duel' || S.phase !== 'fight') return '';
-    return { face: 'スマホを相手に向けて、FIREを押す', lower: 'スマホを下に向けて待つ', set: '全員が下げるのを待っています', wait: '合図を待つ…', draw: '構えて撃つ!', done: '相手を待っています' }[d.state];
+    return { face: S.far ? '好きな方向にスマホを向けて、FIREを押す' : 'スマホを相手に向けて、FIREを押す', lower: 'スマホを下に向けて待つ', set: '全員が下げるのを待っています', wait: '合図を待つ…', draw: '構えて撃つ!', done: '相手を待っています' }[d.state];
   }
   /** 先頭の相手と得点(エイム対決)。 */
   get rival() { const { S, name } = this.#io, l = this.#ids.filter((id) => id !== S.myId).sort((a, b) => (this.points[b] ?? 0) - (this.points[a] ?? 0)); return { name: l.length ? name(l[0]) : '', score: this.points[l[0]] ?? 0 }; }
@@ -74,12 +75,13 @@ export class Party {
     const { S, training, announce, later } = this.#io, d = training.drill;
     if (!['countdown', 'fight', 'result'].includes(S.phase) || this.#closed || !this.#ids.includes(from)) return;
     if (S.game === 'zombie' && d?.kind === 'zombie') {
-      if (m.t === 'zme') d.stand(from, m.x, m.z);
+      if (m.t === 'zme') d.stand(from, m.x, m.z, m.h);
       if (m.t === 'zhit' && S.phase === 'fight') d.strike(from, m.id, m.zone, m.weapon);
     } else if (S.game === 'gunman') {
       if (m.t === 'set') { if (m.on === true) this.#set.add(from); else this.#set.delete(from); this.#ready(); }
       if (m.t === 'drew' && !this.#shots[from]) {
         this.#shots[from] = { ms: Number.isFinite(m.ms) && m.ms >= 0 ? m.ms : null, foul: m.foul === true };
+        if (S.far && this.#shots[from].ms !== null) announce({ t: 'shot', id: from });
         if (this.#shots[from].ms !== null) later(() => this.#settle(true), 2500); // 先に撃った人がいたら、長くは待たない
         this.#settle();
       }
@@ -113,6 +115,7 @@ export class Party {
       onEvents(list);
     }
     if (m.t === 'steady' && d.kind === 'duel') d.steady(Math.max(500, Math.min(8000, Number(m.wait) || 2000)), performance.now());
+    if (m.t === 'shot' && d.kind === 'duel' && m.id !== S.myId && d.shot(String(m.id))) sfx.battle();
     if (m.t === 'pts' && m.l && typeof m.l === 'object') this.points = Object.fromEntries(Object.entries(m.l).map(([k, v]) => [k, Number(v) || 0]));
   }
   /** 協力ゾンビの成績。 */

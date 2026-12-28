@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Horde, EYE, REACH, WIND, HEAD_Y, drillCoins } from '../js/drill.js';
-import { Draw, judgeDraw, judgeScore, seeded, cleanGame, CONE, NO_SENSOR, GIVE_UP, DUEL_AIMS } from '../js/duel.js';
+import { CONE_FAR, Draw, judgeDraw, judgeScore, seeded, cleanGame, CONE, NO_SENSOR, GIVE_UP, DUEL_AIMS } from '../js/duel.js';
 import { startBlocker } from '../js/rules.js';
 import { Range, AIMS } from '../js/drill.js';
 
@@ -87,4 +87,15 @@ test('エイム対決: 同じ種なら同じ球が出る。同点は引き分け
 test('ゲームの種類と、始められる条件', () => {
   assert.equal(cleanGame('toString'), 'battle'); assert.equal(cleanGame('aim'), 'aim'); const p = (id, ready = true) => ({ id, ready, team: 'red', sigs: [], sensor: false }), l = [p('a'), p('b'), p('c')];
   assert.ok(startBlocker(l, 'team')); assert.equal(startBlocker(l, 'team', 'zombie'), null); assert.ok(startBlocker([p('a')], 'ffa', 'aim')); assert.ok(startBlocker([p('a'), p('b', false)], 'ffa', 'aim'));
+});
+
+test('離れた場所: ガンマンの相手は向いた方向に立ち、狙って撃つ。負けた人が倒れる', () => {
+  const d = new Draw({ rivals: [{ id: 'b', name: 'B' }] }), at = off(1), chest = (() => { const v = [Math.sin(1) * 4, -0.2, -Math.cos(1) * 4], l = Math.hypot(...v); return v.map((a) => a / l); })();
+  d.look(0, at); const [p] = d.people; assert.ok(Math.hypot(p.x - Math.sin(1) * 4, p.z + Math.cos(1) * 4) < 1e-9); assert.ok(Math.abs(p.x + Math.sin(p.face) * 4) < 1e-9 && Math.abs(p.z + Math.cos(p.face) * 4) < 1e-9, 'こちらを向く');
+  d.fire(5, [Math.sin(1) * 0.9, 0.436, -Math.cos(1) * 0.9]); d.look(10, down); d.look(400, down); d.steady(1000, 500); d.look(1500, down);
+  assert.equal(d.fire(1600, off(1 + CONE_FAR * 1.3)), 'miss'); assert.equal(d.fire(1950, chest), 'hit'); assert.equal(d.shot('b'), true); assert.equal(d.shot('x'), false); d.finish('me'); assert.equal(p.down, true); d.finish('b'); assert.equal(p.down, false);
+});
+test('離れた場所: 仲間の向きが伝わり、自分は人物に出ない。同じ場所なら誰も出さない', () => {
+  const names = { a: 'A', b: 'B', c: 'C' }, ids = ['a', 'b', 'c'], host = new Horde({ ids, names }), guest = new Horde({ ids, self: 'b', mirror: true, names }); host.stand('c', 2, 1, 1.2); host.man('a').hp = 0; guest.apply(host.pack());
+  const l = guest.people; assert.deepEqual(l.map((p) => p.name), ['A', 'C']); assert.equal(l[0].down, true); assert.ok(Math.abs(Math.sin(l[1].face) - Math.sin(1.2)) < 1e-9 && Math.abs(Math.cos(l[1].face) + Math.cos(1.2)) < 1e-9); assert.equal(new Horde({ ids }).people.length, 0);
 });

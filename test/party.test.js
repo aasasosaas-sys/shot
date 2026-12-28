@@ -86,7 +86,7 @@ test('エイム対決: 同じ種なら同じ球が出る。同点は引き分け
 });
 test('ゲームの種類と、始められる条件', () => {
   assert.equal(cleanGame('toString'), 'battle'); assert.equal(cleanGame('aim'), 'aim'); const p = (id, ready = true) => ({ id, ready, team: 'red', sigs: [], sensor: false }), l = [p('a'), p('b'), p('c')];
-  assert.ok(startBlocker(l, 'team')); assert.equal(startBlocker(l, 'team', 'zombie'), null); assert.ok(startBlocker([p('a')], 'ffa', 'aim')); assert.ok(startBlocker([p('a'), p('b', false)], 'ffa', 'aim'));
+  assert.ok(startBlocker(l, 'team')); assert.equal(startBlocker(l, 'team', 'zombie'), null); assert.ok(startBlocker([p('a')], 'ffa', 'aim')); assert.equal(startBlocker([p('a'), p('b', false)], 'ffa', 'aim'), null, '人物検出の準備は待たない'); assert.ok(startBlocker([p('a'), p('b', false)], 'ffa'));
 });
 
 test('離れた場所: ガンマンの相手は向いた方向に立ち、狙って撃つ。負けた人が倒れる', () => {

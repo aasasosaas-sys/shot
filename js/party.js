@@ -10,7 +10,7 @@ const seconds = (ms) => `${(ms / 1000).toFixed(2)}秒`;
 
 export class Party {
   #io; #shots = {}; #set = new Set(); #points = {}; #ended = new Set(); #events = []; #sentAt = 0; #movedAt = 0; #steady = false; #closed = false; #moved = false;
-  points = {}; best = null; // points: 全員の得点(エイム対決)、best: この対戦での自分の最高
+  heardAt = 0; points = {}; best = null; // points: 全員の得点(エイム対決)、best: この対戦での自分の最高
   /** io: { S, training, toHost, announce, later, banner, name, finish(winner, note), over(m), start } */
   constructor(io) { this.#io = io; }
   get #host() { return this.#io.S.role === 'host'; }
@@ -25,7 +25,7 @@ export class Party {
   /** 始まりの知らせから、この端末で動かす内容を作る。 */
   options(m) {
     const { S, training } = this.#io;
-    this.#events = []; this.#moved = false; this.points = {}; if (S.round === 1) this.best = null;
+    this.heardAt = performance.now() + 5000; this.#events = []; this.#moved = false; this.points = {}; if (S.round === 1) this.best = null;
     if (S.game === 'zombie') return ['zombie', { ids: this.#ids, self: S.myId, mirror: !this.#host, all: S.players.every((p) => p.sensor), names: S.far ? Object.fromEntries(S.players.map((p) => [p.id, p.name])) : null }];
     if (S.game === 'aim') return ['range', { aim: DUEL_AIMS.includes(m.aim) ? m.aim : 'grid', dist: 5, seconds: DUEL_SECONDS, random: seeded(Number(m.seed) || 1) }];
     return ['duel', { moves: training.pose.sensed, rivals: S.far ? S.players.filter((p) => p.id !== S.myId).map(({ id, name }) => ({ id, name })) : null }];
@@ -110,6 +110,7 @@ export class Party {
   receive(m, onEvents) {
     const { S, training } = this.#io, d = training.drill; if (!d) return;
     if (m.t === 'zs' && d.kind === 'zombie' && d.mirror) {
+      this.heardAt = performance.now();
       d.apply(m.p); const list = (Array.isArray(m.e) ? m.e : []).filter((e) => e && typeof e === 'object').slice(0, 40);
       if (list.some((e) => e.type === 'end')) d.over = true;
       onEvents(list);

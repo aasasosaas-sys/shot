@@ -300,7 +300,8 @@ export class Horde extends Drill {
     this.shots++;
     const best = this.find(eye, dir, weapon);
     if (!best) { this.streak = 0; return null; }
-    const { z, zone, y } = best, hit = this.strike(this.self, z.id, zone, weapon);
+    const { z, zone, y } = best, hit = this.strike(this.self, z.id, zone, weapon); if (!hit) return null; // 届く前に倒れていた
+   
     this.hits++; this.streak++; this.bestStreak = Math.max(this.bestStreak, this.streak);
     if (zone === 'head') this.heads++;
     return { id: z.id, zone, dmg: hit.dmg, points: hit.points, head: zone === 'head', killed: hit.killed, at: [z.x, y, z.z] };

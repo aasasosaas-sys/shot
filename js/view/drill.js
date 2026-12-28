@@ -62,7 +62,7 @@ function zombieParts(look, seed) {
   const parts = {};
 
   const head = new Body(), eyes = [[-0.041, 0.018], [0.041, 0.018]];
-  head.add(new T.SphereGeometry(0.115, 52, 40), (x, y, z) => {
+  head.add(new T.SphereGeometry(0.115, 40, 30), (x, y, z) => {
     const socket = z > 0 ? Math.min(...eyes.map(([a, b]) => Math.hypot(x - a, (y - b) * 1.15))) : 1;
     if (human) return y > 0.03 + Math.max(0, z) * 0.5 ? hair : flesh(x, y, z);
     let c = flesh(x, y, z); c = blend(c, blend(dark, blood, 0.35), clamp01(1 - (socket - 0.012) / 0.03) * 0.95);
@@ -88,15 +88,15 @@ function zombieParts(look, seed) {
   parts.eyes = new Body().add(ball(0.0095, eyes[0][0], eyes[0][1], 0.081, 1, 1, 1, 10), () => [0.95, 0.74, 0.3]).add(ball(0.0095, eyes[1][0], eyes[1][1], 0.081, 1, 1, 1, 10), () => [0.95, 0.74, 0.3]).build();
 
   const squash = (warp) => (x, y, z) => { const [a, b, c] = warp(x, y, z); return [a, b, c * 0.62]; };
-  parts.torso = new Body().add(limb([[0.53, 0.06], [0.5, 0.15], [0.45, 0.198], [0.34, 0.2], [0.18, 0.168], [0.05, 0.172], [-0.1, 0.19]], 56, 9), cloth(shirt, 0.7), squash(folds(ragged(-0.04, 0.1))))
+  parts.torso = new Body().add(limb([[0.53, 0.06], [0.5, 0.15], [0.45, 0.198], [0.34, 0.2], [0.18, 0.168], [0.05, 0.172], [-0.1, 0.19]], 40, 6), cloth(shirt, 0.7), squash(folds(ragged(-0.04, 0.1))))
     .add(ball(0.075, -0.185, 0.445, 0, 1, 0.95, 0.95), cloth(shirt, 0.74)).add(ball(0.075, 0.185, 0.445, 0, 1, 0.95, 0.95), cloth(shirt, 0.74))
     .add(limb([[0.06, 0.155], [-0.06, 0.168], [-0.13, 0.12]], 20), cloth(pants, 0.9), squash((x, y, z) => [x, y, z])).build();
-  parts.upper = new Body().add(limb([[0.03, 0.06], [-0.06, 0.066], [-0.16, 0.062]], 24, 8), cloth(shirt, 0.76), folds(ragged(-0.12, 0.07))).add(limb([[-0.02, 0.043], [-0.14, 0.046], [-0.27, 0.036], [-0.3, 0.03]], 18, 7), flesh).build();
+  parts.upper = new Body().add(limb([[0.03, 0.06], [-0.06, 0.066], [-0.16, 0.062]], 18, 6), cloth(shirt, 0.76), folds(ragged(-0.12, 0.07))).add(limb([[-0.02, 0.043], [-0.14, 0.046], [-0.27, 0.036], [-0.3, 0.03]], 18, 7), flesh).build();
   const fore = new Body().add(limb([[0.02, 0.034], [-0.07, 0.042], [-0.2, 0.026], [-0.25, 0.024]], 18, 8), flesh).add(ball(0.04, 0, -0.29, 0, 0.95, 1.15, 0.5), flesh);
   for (let i = 0; i < 4; i++) { const g = limb([[0, 0.0095], [-0.04, 0.0085], [-0.085, 0.004]], 7).rotateX(0.35 + hash(i, 2, seed) * 0.55).rotateZ((i - 1.5) * 0.14).translate((i - 1.5) * 0.019, -0.325, 0); fore.add(g, (x, y, z) => blend(flesh(x, y, z), dark, clamp01((-0.365 - y) * 25))); }
   fore.add(limb([[0, 0.011], [-0.05, 0.006]], 7).rotateZ(0.8).translate(0.036, -0.285, 0.004), flesh); parts.fore = fore.build();
-  parts.thigh = new Body().add(limb([[0.04, 0.09], [-0.1, 0.092], [-0.3, 0.068], [-0.45, 0.058]], 26, 7), cloth(pants, 0.84), folds((x, y, z) => [x, y, z])).build();
-  parts.shin = new Body().add(limb([[0.03, 0.058], [-0.1, 0.064], [-0.3, 0.056], [-0.36, 0.06]], 26, 7), cloth(pants, 0.72), folds(ragged(-0.31, 0.1))).add(limb([[-0.2, 0.042], [-0.42, 0.034]], 10), flesh)
+  parts.thigh = new Body().add(limb([[0.04, 0.09], [-0.1, 0.092], [-0.3, 0.068], [-0.45, 0.058]], 20, 5), cloth(pants, 0.84), folds((x, y, z) => [x, y, z])).build();
+  parts.shin = new Body().add(limb([[0.03, 0.058], [-0.1, 0.064], [-0.3, 0.056], [-0.36, 0.06]], 20, 5), cloth(pants, 0.72), folds(ragged(-0.31, 0.1))).add(limb([[-0.2, 0.042], [-0.42, 0.034]], 10), flesh)
     .add(ball(0.055, 0, -0.44, 0.045, 0.88, 0.72, 2.05), (x, y, z) => blend(rgb('#1b1714'), dirt, n(x, y, z, 14)), (x, y, z) => [x, Math.max(y, -0.478), z]).build();
   return parts;
 }
@@ -150,10 +150,16 @@ export class DrillView {
     const bits = this.bits = new T.InstancedMesh(new T.BoxGeometry(1, 1, 1), new T.MeshStandardMaterial({ roughness: 0.9 }), BITS); bits.frustumCulled = false; s.add(bits);
     this.dots = Array.from({ length: BITS }, () => ({ until: -1, p: [0, 0, 0], v: [0, 0, 0], size: 0, life: 1 })); this.nextDot = 0; const m = new T.Matrix4().makeScale(0, 0, 0); for (let i = 0; i < BITS; i++) { bits.setMatrixAt(i, m); bits.setColorAt(i, new T.Color(0xffffff)); }
   }
+  /** 時間のかかる形作りを、待っている間に1つずつ済ませる。作り終えていたらfalse。 */
+  warm(kind, people) {
+    const make = (list, all, k) => { if (list.length >= all.length) return false; list.push(zombieParts(all[list.length], list.length * k[0] + k[1])); return true; };
+    if (kind === 'zombie' && make(this.looks ??= [], LOOKS, [7.3, 1])) return true;
+    const cast = people && { zombie: 'soldier', duel: 'gunman' }[kind]; return !!cast && make(this.cast[cast] ??= [], PEOPLE[cast], [5.1, 2]);
+  }
   /** 始める前に使う部品を作っておく。途中で画面が止まらないように。 */
   prepare(drill, renderer) {
-    this.clear(); this.floor.visible = drill.kind === 'zombie'; // 遠い球は、床より低い方向にも出る
-    if (drill.kind === 'zombie') { this.looks ??= LOOKS.map((l, i) => zombieParts(l, i * 7.3 + 1)); while (this.pool.length < 4 + 2 * Math.min(3, drill.crew)) this.pool.push(this.#makeZombie()); for (const z of this.pool) { this.scene.add(z.root, z.shadow, z.hole); z.root.position.set(0, 0, -4); } }
+    this.clear(); while (this.warm(drill.kind, !!drill.people?.length)); this.floor.visible = drill.kind === 'zombie'; // 遠い球は、床より低い方向にも出る
+    if (drill.kind === 'zombie') { while (this.pool.length < 4 + 2 * Math.min(3, drill.crew)) this.pool.push(this.#makeZombie()); for (const z of this.pool) { this.scene.add(z.root, z.shadow, z.hole); z.root.position.set(0, 0, -4); } }
     else { while (this.platePool.length < 6) this.platePool.push(this.#makePlate()); for (const p of this.platePool) { this.scene.add(p.root); p.root.position.set(0, 1, -5); } this.#walls(drill); }
     this.camera.matrix.setPosition(0, EYE, 0); this.camera.matrixWorldNeedsUpdate = true; renderer.render(this.scene, this.camera);
     for (const f of drill.people ?? []) this.#figure(f, drill, 0);
@@ -173,9 +179,9 @@ export class DrillView {
   #figure(f, drill, dt) {
     let v = this.figures.get(f.id);
     if (!v) {
-      const kind = drill.kind === 'duel' ? 'gunman' : 'soldier', looks = this.cast[kind] ??= PEOPLE[kind].map((l, i) => zombieParts(l, i * 5.1 + 2));
+      const kind = drill.kind === 'duel' ? 'gunman' : 'soldier', looks = this.cast[kind];
       v = this.#makeZombie(looks[f.look % looks.length]); v.mat.bumpScale = 0.5; v.mat.roughness = 0.8; v.j.jaw.visible = false; // 口元は布で隠れる
-      const long = kind === 'soldier', metal = this.gunMetal ??= new T.MeshStandardMaterial({ color: 0x202327, roughness: 0.4, metalness: 0.7 }), part = (w, h, d, y, z) => { const m = new T.Mesh(new T.BoxGeometry(w, h, d), metal); m.position.set(0, y, z); v.j.foreR.add(m); };
+      const long = kind === 'soldier', metal = this.gunMetal ??= new T.MeshStandardMaterial({ color: 0x202327, roughness: 0.4, metalness: 0.7 }), part = (w, h, d, y, z) => { const m = new T.Mesh(this.cube ??= new T.BoxGeometry(1, 1, 1), metal); m.scale.set(w, h, d); m.position.set(0, y, z); v.j.foreR.add(m); };
       if (long) { part(0.05, 0.62, 0.075, -0.4, 0.05); part(0.022, 0.26, 0.022, -0.8, 0.06); part(0.035, 0.05, 0.14, -0.42, -0.05); } else { part(0.024, 0.2, 0.03, -0.45, 0.045); part(0.042, 0.075, 0.055, -0.37, 0.04); part(0.03, 0.05, 0.11, -0.33, 0); }
       const map = canvas(512, 96, (x) => { x.font = '700 52px system-ui,sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineWidth = 10; x.lineJoin = 'round'; x.strokeStyle = '#000c'; x.strokeText(f.name, 256, 48, 500); x.fillStyle = '#fff'; x.fillText(f.name, 256, 48, 500); });
       v.tag = new T.Mesh(this.label ??= new T.PlaneGeometry(0.96, 0.18), new T.MeshBasicMaterial({ map, transparent: true, depthWrite: false, toneMapped: false })); // 名札

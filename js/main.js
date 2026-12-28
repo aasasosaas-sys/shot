@@ -157,8 +157,9 @@ async function guarded(button, fn) {
   button.disabled = false; button.textContent = label;
   if (!--starting && !S.role) vision.closeCamera();
 }
+let modelFor = -1; // どの部屋のために読み込みを始めたか
 function loadModel() {
-  const e = epoch;
+  const e = epoch; if (modelFor === e) return; modelFor = e;
   vision.loadModel($('cpu').checked, prefs.detect === 'far').then(() => {
     if (e !== epoch) return;
     S.myReady = true; if (S.role === 'cam') vision.start();
@@ -297,6 +298,7 @@ function drillStatus(d) {
   if (S.phase !== 'fight') return '';
   if (training.pose.blind) return '向きを見失いました。ゆっくり動かしてください';
   if (d.kind === 'duel') return party.status;
+  if (d.kind === 'zombie' && d.mirror && performance.now() - party.heardAt > 2500) return '部屋を作った人からの通信を待っています';
   if (d.kind === 'zombie') return !d.hp ? '仲間がこのウェーブを倒しきると復活' : !motion.alive ? '' : d.me.wind < 0.7 ? '息切れ。止まると、また走れる' : `歩いて離れられる距離 あと${Math.ceil(d.me.wind)}m`;
   const run = d.hold ? `命中 ${Math.round(d.accuracy * 100)}%` : d.streak > 2 ? `${d.streak}連続` : '';
   return S.role === 'solo' ? run : `残り${Math.ceil(d.left)}秒${run ? ` ・ ${run}` : ''}`;
@@ -392,8 +394,10 @@ function showOver(title, won, rows, list) {
   $('lobbyTitle').textContent = title; hype.showReport(won, rows, list); renderLobby(); scrollTo(0, 0);
   if (S.role === 'host') admitWaiting();
 }
-for (const r of document.querySelectorAll('[name=game]')) r.onchange = () => { S.game = cleanGame(r.value); pickMode(); syncRoom(); };
-for (const r of document.querySelectorAll('[name=far]')) r.onchange = () => { S.far = r.value === 'far'; syncRoom(); };
+for (const r of document.querySelectorAll('[name=game]')) r.onchange = () => { S.game = cleanGame(r.value); store.set('game', S.game); pickMode(); syncRoom(); };
+for (const r of document.querySelectorAll('[name=far]')) r.onchange = () => { S.far = r.value === 'far'; store.set('far', r.value); syncRoom(); };
+// 前に選んだ遊び方から始める。ミニゲームだけの人は、人物検出を読み込まずに済む
+for (const k of ['game', 'far']) { const v = store.get(k); for (const r of document.querySelectorAll(`[name=${k}]`)) if (r.value === v) r.checked = true; }
 /** ミニゲームは、いつも個人戦として数える。 */
 function pickMode() { S.mode = S.game === 'battle' ? document.querySelector('[name=mode]:checked').value : 'ffa'; }
 
@@ -402,7 +406,6 @@ function enterLobby() {
   S.phase = 'lobby';
   show('lobby');
   renderInvite();
-  loadModel();
   renderLobby();
   keepAwake(); restCamera();
 }
@@ -414,14 +417,15 @@ function renderInvite() {
   $('qr').innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
 }
 function renderLobby() {
-  if (S.role !== 'cam' && S.players.length > 1 && S.players.some((p) => p.id !== S.myId && p.faces.length)) faces.load().catch(() => { /* 対戦では使わないだけ */ }); // 対戦が始まる前に用意しておく
+  if (S.role && S.role !== 'cam' && S.game === 'battle' && S.players.length) loadModel(); // ミニゲームだけなら、人物検出は読み込まない
+  if (S.role !== 'cam' && S.game === 'battle' && S.players.length > 1 && S.players.some((p) => p.id !== S.myId && p.faces.length)) faces.load().catch(() => { /* 対戦では使わないだけ */ }); // 対戦が始まる前に用意しておく
   if (S.phase !== 'lobby' && S.phase !== 'over') return;
   const host = S.role === 'host', battle = S.game === 'battle', many = S.players.length > 2 && battle, blocker = startBlocker(S.players, S.mode, S.game);
   $('invite').hidden = !host || S.phase === 'over' || S.players.length >= MAX_PLAYERS;
   $('scanNote').hidden = !many; $('camNote').hidden = !host || !battle || S.cams.length > 0; if (S.phase !== 'over') hype.hideReport();
   $('camList').replaceChildren(...S.cams.map((c) => { const li = document.createElement('li'); li.textContent = `${c.name}: 監視カメラ${c.ready ? '' : '(準備中)'}`; return li; }));
   $('game').hidden = !host; $('mode').hidden = $('head').hidden = !host || !battle; $('target').hidden = !host || S.game === 'zombie'; $('aimPick').hidden = !host || S.game !== 'aim'; $('far').hidden = !host || !['zombie', 'gunman'].includes(S.game);
-  const note = (S.far && GAMES[S.game].far) || GAMES[S.game].note; $('gameNote').textContent = host ? note : `${GAMES[S.game].name}: ${note}`; if (!battle) training.load(gunView).catch(() => { /* 始めるときに、もう一度読み込む */ });
+  const note = (S.far && GAMES[S.game].far) || GAMES[S.game].note; $('gameNote').textContent = host ? note : `${GAMES[S.game].name}: ${note}`; if (!battle) training.load(gunView).then(() => training.warm({ zombie: 'zombie', gunman: 'duel' }[S.game], S.far)).catch(() => { /* 始めるときに、もう一度読み込む */ });
   if (S.phase === 'lobby') $('lobbyTitle').textContent = S.players.length < 2 ? '参加を待っています' : `${S.players.length}人が参加中`;
   $('players').replaceChildren(...S.players.map((p) => playerRow(p, host, many)));
   if (S.players.length < 2) { const li = document.createElement('li'); li.className = 'empty'; li.textContent = 'ここに参加者が並びます'; $('players').append(li); }
@@ -436,7 +440,7 @@ function playerRow(p, host, many) {
   add('b', p.name + (p.id === S.myId ? '(自分)' : ''));
   add('span', WEAPONS[p.weapon].name);
   if (S.phase === 'over' && S.game !== 'zombie') add('span', `${S.score[sideOf(p, S.mode)] ?? 0}本`);
-  else if (!p.ready) add('span', '人物検出を読み込み中…', 'wait');
+  else if (S.game === 'battle' && !p.ready) add('span', '人物検出を読み込み中…', 'wait');
   else add('span', !many ? '準備OK' : p.sigs.length ? '準備OK ・ 服を登録済み' : '準備OK ・ 服は未登録');
   add('span', '', 'voice');
   if (p.faces.length) add('span', '顔を登録済み');

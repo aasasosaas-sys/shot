@@ -67,6 +67,8 @@ export class Training {
   pose = new Pose(); drill = null; #paid = true;
   /** 3D表示を読み込んでおく。 */
   async load(gun) { this.gun = gun; const { DrillView } = await import('./view/drill.js'); this.view ??= new DrillView(gun.scene.environment); }
+  /** 部屋で待っている間に、3Dの形を少しずつ作っておく。 */
+  async warm(kind, people) { while (!this.drill && this.view?.warm(kind, people)) await new Promise((r) => setTimeout(r, 60)); }
   /** room: 部屋で遊ぶときの条件。渡さなければ1人の練習。 */
   begin(kind, room = null) {
     this.drill = kind === 'zombie' ? new Horde(room ?? {}) : kind === 'duel' ? new Draw(room) : new Range(room ?? { dist: Number(chosen('dist')), aim: chosen('aim') });

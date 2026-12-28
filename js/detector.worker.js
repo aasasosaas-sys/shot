@@ -5,8 +5,13 @@ import { KEEP } from './boxes.js';
 const at = (p) => new URL(p, import.meta.url).href;
 const fileset = {
   wasmLoaderPath: at('../vendor/mediapipe/wasm/vision_wasm_module_internal.js'),
-  wasmBinaryPath: at('../vendor/mediapipe/wasm/vision_wasm_module_internal.wasm'),
 };
+// GPUとCPUを比べるときや作り直すときに、同じものを何度も取り寄せない
+const kept = new Map();
+function keep(path, type) {
+  if (!kept.has(path)) kept.set(path, fetch(at(path)).then(async (r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return new Blob([await r.arrayBuffer()], { type }); }).catch((e) => { kept.delete(path); throw e; }));
+  return kept.get(path);
+}
 let detector = null;
 let delegate = 'GPU';
 let wide = false; // 監視カメラ用
@@ -15,11 +20,13 @@ let large = false; // 遅いが、遠くの小さな人まで見つかる大き�
 let factory = null;
 async function create(kind) {
   delegate = kind;
+  const [wasm, model] = await Promise.all([keep('../vendor/mediapipe/wasm/vision_wasm_module_internal.wasm', 'application/wasm'), keep(`../models/efficientdet_lite${large ? 2 : 0}.tflite`)]);
+  fileset.wasmBinaryPath ??= URL.createObjectURL(wasm);
   // 読み込みは2回目から省かれるのに、中身は使うたびに消される。作り直せるよう、控えておいて渡す
   if (!factory) { await import(fileset.wasmLoaderPath); factory = self.ModuleFactory; }
   self.ModuleFactory = factory;
   detector = await ObjectDetector.createFromOptions(fileset, {
-    baseOptions: { modelAssetPath: at(`../models/efficientdet_lite${large ? 2 : 0}.tflite`), delegate: kind },
+    baseOptions: { modelAssetBuffer: new Uint8Array(await model.arrayBuffer()), delegate: kind },
     runningMode: 'IMAGE',
     scoreThreshold: wide ? 0.3 : KEEP, // 撃つ人のスマホでは、弱い枠も返して受け取る側で選ぶ
     maxResults: wide ? 14 : 8,

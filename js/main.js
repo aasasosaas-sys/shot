@@ -49,7 +49,7 @@ let epoch = 0; // 部屋を出たあとに古い非同期処理が続きを実�
 const S = {
   role: null, phase: 'menu', code: null, // phase: menu | lobby | scan | lineup | countdown | fight | result | over
   myId: 'p0', myReady: false, myName: '',
-  players: [], game: 'battle', mode: 'ffa', oneHead: true, score: {}, target: 3, round: 0, // 部屋主が正しい値を持ち、全員に配る
+  players: [], game: 'battle', far: false, mode: 'ffa', oneHead: true, score: {}, target: 3, round: 0, // 部屋主が正しい値を持ち、全員に配る
   hp: MAX_HP, foeHp: MAX_HP, aimedId: null, scanId: null,
   weapon: 'rifle', baseWeapon: 'rifle', slots: ['rifle', 'pistol'], burstLeft: 0, pressedAt: 0, released: true, special: null, ammo: {}, firing: false, aiming: false, nextShot: 0, reloading: 0,
   cams: [], eyes: [], locating: false, // cams: 部屋にいる監視カメラ役、eyes: 位置の計算に加わるカメラ
@@ -190,7 +190,7 @@ $('create').onclick = () => guarded($('create'), async (e) => {
   if (e !== epoch) return;
   S.role = 'host'; S.code = makeCode(); S.myId = 'p0'; S.players = []; S.players.push({ ...newPlayer('p0', S.myName), ...showcase() });
   eyes.clear(); S.cams = [];
-  S.oneHead = document.querySelector('[name=head]:checked').value === 'one'; S.game = cleanGame(document.querySelector('[name=game]:checked').value); pickMode();
+  S.oneHead = document.querySelector('[name=head]:checked').value === 'one'; S.game = cleanGame(document.querySelector('[name=game]:checked').value); S.far = document.querySelector('[name=far]:checked').value === 'far'; pickMode();
   await net.host(S.code, (n, cam) => (inMatch() ? 'いまは対戦中です。終わってからもう一度参加してください。' : cam && eyes.full ? `監視カメラは${MAX_CAMS}台までです。` : !cam && S.players.length >= MAX_PLAYERS ? `この部屋は満員です(最大${MAX_PLAYERS}人)。` : n + 1 >= MAX_PLAYERS + MAX_CAMS ? 'この部屋には、これ以上つなげません。' : null));
   if (e !== epoch) return;
   enterLobby();
@@ -365,7 +365,7 @@ async function beginParty(m) {
   enterGame(); resetRound(); if (kind === 'duel') { S.weapon = 'magnum'; gunView.setWeapon('magnum', skinOf('magnum')); }
   renderChest(); renderHud(); $('effects').textContent = '';
   const go = () => { S.phase = 'fight'; };
-  if (kind === 'duel') { banner(`ラウンド${S.round}`, `${S.target}本先取 ・ 向かい合って、相手にスマホを向ける`); later(() => { go(); banner(); }, 1600); return; }
+  if (kind === 'duel') { banner(`ラウンド${S.round}`, `${S.target}本先取 ・ ${S.far ? '好きな方向にスマホを向ける' : '向かい合って、相手にスマホを向ける'}`); later(() => { go(); banner(); }, 1600); return; }
   const n = kind === 'zombie' ? 5 : 3;
   for (let i = 0; i < n; i++) later(() => { banner(String(n - i), party.hint); sfx.tick(); haptic('tick'); }, i * 1000);
   later(() => { go(); banner('GO'); sfx.go(); haptic('go'); later(() => { if ($('banner').children[0].textContent === 'GO') banner(); }, 700); }, n * 1000);
@@ -393,6 +393,7 @@ function showOver(title, won, rows, list) {
   if (S.role === 'host') admitWaiting();
 }
 for (const r of document.querySelectorAll('[name=game]')) r.onchange = () => { S.game = cleanGame(r.value); pickMode(); syncRoom(); };
+for (const r of document.querySelectorAll('[name=far]')) r.onchange = () => { S.far = r.value === 'far'; syncRoom(); };
 /** ミニゲームは、いつも個人戦として数える。 */
 function pickMode() { S.mode = S.game === 'battle' ? document.querySelector('[name=mode]:checked').value : 'ffa'; }
 
@@ -419,8 +420,8 @@ function renderLobby() {
   $('invite').hidden = !host || S.phase === 'over' || S.players.length >= MAX_PLAYERS;
   $('scanNote').hidden = !many; $('camNote').hidden = !host || !battle || S.cams.length > 0; if (S.phase !== 'over') hype.hideReport();
   $('camList').replaceChildren(...S.cams.map((c) => { const li = document.createElement('li'); li.textContent = `${c.name}: 監視カメラ${c.ready ? '' : '(準備中)'}`; return li; }));
-  $('game').hidden = !host; $('mode').hidden = $('head').hidden = !host || !battle; $('target').hidden = !host || S.game === 'zombie'; $('aimPick').hidden = !host || S.game !== 'aim';
-  $('gameNote').textContent = host ? GAMES[S.game].note : `${GAMES[S.game].name}: ${GAMES[S.game].note}`; if (!battle) training.load(gunView).catch(() => { /* 始めるときに、もう一度読み込む */ });
+  $('game').hidden = !host; $('mode').hidden = $('head').hidden = !host || !battle; $('target').hidden = !host || S.game === 'zombie'; $('aimPick').hidden = !host || S.game !== 'aim'; $('far').hidden = !host || !['zombie', 'gunman'].includes(S.game);
+  const note = (S.far && GAMES[S.game].far) || GAMES[S.game].note; $('gameNote').textContent = host ? note : `${GAMES[S.game].name}: ${note}`; if (!battle) training.load(gunView).catch(() => { /* 始めるときに、もう一度読み込む */ });
   if (S.phase === 'lobby') $('lobbyTitle').textContent = S.players.length < 2 ? '参加を待っています' : `${S.players.length}人が参加中`;
   $('players').replaceChildren(...S.players.map((p) => playerRow(p, host, many)));
   if (S.players.length < 2) { const li = document.createElement('li'); li.className = 'empty'; li.textContent = 'ここに参加者が並びます'; $('players').append(li); }
@@ -608,12 +609,12 @@ function backHome() {
 // 部屋主: 参加者の一覧を持ち、変わるたびに全員へ配る
 function syncRoom() {
   S.cams = eyes.cams.map(({ id, name, ready }) => ({ id, name, ready: !!ready }));
-  for (const p of [...S.players, ...S.cams]) if (p.id !== S.myId) net.send(p.id, { t: 'room', you: p.id, players: S.players, game: S.game, mode: S.mode, oneHead: S.oneHead, cams: S.cams, eyes: eyes.ids });
+  for (const p of [...S.players, ...S.cams]) if (p.id !== S.myId) net.send(p.id, { t: 'room', you: p.id, players: S.players, game: S.game, far: S.far, mode: S.mode, oneHead: S.oneHead, cams: S.cams, eyes: eyes.ids });
   renderLobby();
 }
 function applyRoom(m) {
   if (!Array.isArray(m.players)) return;
-  S.game = cleanGame(m.game); S.mode = m.mode === 'team' ? 'team' : 'ffa'; S.oneHead = m.oneHead !== false;
+  S.game = cleanGame(m.game); S.far = m.far === true; S.mode = m.mode === 'team' ? 'team' : 'ffa'; S.oneHead = m.oneHead !== false;
   if (Array.isArray(m.cams)) S.cams = m.cams.slice(0, MAX_CAMS).map((c) => ({ id: String(c.id), name: cleanName(c.name), ready: c.ready === true }));
   S.players = m.players.slice(0, MAX_PLAYERS).map((p) => ({
     id: String(p.id), name: cleanName(p.name), ready: p.ready === true, sensor: p.sensor === true, voice: typeof p.voice === 'string' ? p.voice.slice(0, 80) : '', ...cleanShowcase(p), team: p.team === 'blue' ? 'blue' : 'red', alive: p.alive !== false,
@@ -736,7 +737,7 @@ function playerReceive(m) {
     case 'kill': onKill(m); break;
     case 'gone': addFeed(`${player(m.id)?.name ?? cleanName(m.name)} 切断`); training.drill?.leave?.(m.id); locator.leave(m.id); colorOnly.leave(m.id); S.players = S.players.filter((p) => p.id !== m.id); renderHud(); break;
     case 'result': showResult(m); break;
-    case 'zs': case 'steady': case 'pts': if (inMatch()) party.receive(m, drillEvents); break;
+    case 'zs': case 'shot': case 'steady': case 'pts': if (inMatch()) party.receive(m, drillEvents); break;
     case 'abort': toLobby(String(m.text ?? '').slice(0, 80)); break;
   }
 }
@@ -766,7 +767,7 @@ function startRound() {
   S.round++; roundEnding = false;
   for (const p of S.players) p.alive = true;
   aligned.clear(); eyes.reset(); lining = eyes.ids.length > 0; lineSince = 0; poseQueue.clear();
-  announce({ t: 'round', game: S.game, ...party.deal(S.game, document.querySelector('[name=pick]:checked').value), round: S.round, score: S.score, target: S.target, players: S.players, mode: S.mode, oneHead: S.oneHead, eyes: eyes.ids });
+  announce({ t: 'round', game: S.game, far: S.far, ...party.deal(S.game, document.querySelector('[name=pick]:checked').value), round: S.round, score: S.score, target: S.target, players: S.players, mode: S.mode, oneHead: S.oneHead, eyes: eyes.ids });
 }
 const cleanEyes = (l) => (Array.isArray(l) ? l.slice(0, MAX_CAMS).map(String) : []);
 // 3人以上か監視カメラがあって、全員に向きセンサーがあれば、整列して位置の基準を作る
@@ -860,7 +861,7 @@ function checkRoundEnd() {
 }
 const sideName = (side) => (S.mode === 'team' ? TEAMS[side] : player(side)?.name) ?? '?';
 function showResult(m) {
-  S.score = safeScore(m.score);
+  S.score = safeScore(m.score); training.drill?.finish?.(m.winner);
   S.phase = 'result'; S.firing = false; cancelOpening(); setAim(false); renderHud();
   const won = m.winner === sideOf(me(), S.mode);
   const sides = [...new Set(S.players.map((p) => sideOf(p, S.mode)))].sort((a, b) => (S.score[b] ?? 0) - (S.score[a] ?? 0));

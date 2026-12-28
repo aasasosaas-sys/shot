@@ -192,15 +192,18 @@ const r2 = (v) => Math.round(v * 100) / 100;
 export class Horde extends Drill {
   kind = 'zombie'; key = 'zombie'; wave = 0; kills = 0; zombies = []; queue = []; spawnAt = 0; restUntil = 0;
   /** all: 向きセンサーがあり、後ろまで見回せるとき。ids: 一緒に戦う人。self: この端末の人。 */
-  constructor({ random = Math.random, all = true, ids = ['me'], self = ids[0], mirror = false } = {}) {
-    super(random); this.all = all; this.self = self; this.mirror = mirror; this.crew = ids.length;
+  constructor({ random = Math.random, all = true, ids = ['me'], self = ids[0], mirror = false, names = null } = {}) {
+    super(random); this.names = names; // names: 離れた場所で遊ぶとき、仲間を人物で出すための名前
+    this.all = all; this.self = self; this.mirror = mirror; this.crew = ids.length;
     // 横一列に並んで始める
-    this.men = ids.map((id, i) => ({ id, x: (i - (ids.length - 1) / 2) * 1.2, z: 0, hp: MAX_HP, wind: WIND, stepped: -9, kills: 0, score: 0 }));
+    this.men = ids.map((id, i) => ({ id, x: (i - (ids.length - 1) / 2) * (names ? 2.4 : 1.2), z: 0, h: 0, hp: MAX_HP, wind: WIND, stepped: -9, kills: 0, score: 0 }));
     if (!mirror) this.#next();
   }
   man(id) { return this.men.find((m) => m.id === id); }
   get me() { return this.man(this.self); }
   get hp() { return this.me?.hp ?? 0; }
+  /** 画面に出す仲間。 */
+  get people() { return this.names ? this.men.flatMap((m, i) => (m.id === this.self ? [] : [{ id: m.id, name: this.names[m.id] ?? '', look: i, x: m.x, z: m.z, face: Math.PI - m.h, up: 1, down: !m.hp }])) : []; }
   get standing() { return this.men.filter((m) => m.hp > 0); }
   /** 人数が多いほど、数と同時に出る数を増やす。 */
   get load() { return 0.4 + 0.6 * this.crew; }
@@ -277,7 +280,7 @@ export class Horde extends Drill {
     return go;
   }
   /** ほかの端末から届いた、その人の位置。 */
-  stand(id, x, z) { const m = this.man(id); if (m && [x, z].every((v) => Number.isFinite(v) && Math.abs(v) < 5000)) { m.x = x; m.z = z; } }
+  stand(id, x, z, h) { const m = this.man(id); if (m && Number.isFinite(h)) m.h = h; if (m && [x, z].every((v) => Number.isFinite(v) && Math.abs(v) < 5000)) { m.x = x; m.z = z; } }
   leave(id) { this.men = this.men.filter((m) => m.id !== id); }
   /** 照準の先のゾンビと、当たる場所。 */
   find(eye, dir, weapon) {
@@ -326,7 +329,7 @@ export class Horde extends Drill {
   /* ---------- 部屋での共有 ---------- */
   /** いまの様子を、送れる形にまとめる。 */
   pack() {
-    return { n: r2(this.time), w: this.wave, s: this.score, k: this.kills, m: this.men.map((m) => [m.id, r2(m.x), r2(m.z), m.hp, m.kills, m.score]),
+    return { n: r2(this.time), w: this.wave, s: this.score, k: this.kills, m: this.men.map((m) => [m.id, r2(m.x), r2(m.z), m.hp, m.kills, m.score, r2(m.h)]),
       z: this.zombies.map((z) => [z.id, TYPES.indexOf(z.type), z.look, r2(z.x), r2(z.z), z.hp, z.max, r2(z.born), r2(z.dead), r2(z.hurt), r2(z.biteAt), r2(z.bit), z.to]) };
   }
   /** 部屋主から届いた様子を写す。自分の位置だけは、自分の端末のものを使う。 */
@@ -335,9 +338,9 @@ export class Horde extends Drill {
     const num = (v) => (Number.isFinite(v) ? v : 0), gap = p.n - this.time;
     this.time += !this.synced || Math.abs(gap) > 0.4 ? gap : gap * 0.1; this.synced = true;
     this.wave = num(p.w); this.score = num(p.s); this.kills = num(p.k);
-    this.men = p.m.slice(0, 12).filter(Array.isArray).map(([id, x, z, hp, kills, score]) => {
+    this.men = p.m.slice(0, 12).filter(Array.isArray).map(([id, x, z, hp, kills, score, h]) => {
       const old = this.man(String(id)) ?? { wind: WIND, stepped: -9 }, own = String(id) === this.self && old.x !== undefined;
-      return { ...old, id: String(id), x: own ? old.x : num(x), z: own ? old.z : num(z), hp: Math.max(0, Math.min(MAX_HP, num(hp))), kills: num(kills), score: num(score) };
+      return { ...old, id: String(id), x: own ? old.x : num(x), z: own ? old.z : num(z), hp: Math.max(0, Math.min(MAX_HP, num(hp))), kills: num(kills), score: num(score), h: num(h) };
     });
     this.zombies = p.z.slice(0, 60).filter((v) => Array.isArray(v) && TYPES[v[1]]).map(([id, t, look, x, z, hp, max, born, dead, hurt, biteAt, bit, to]) => {
       const type = TYPES[t], old = this.zombies.find((o) => o.id === id), it = old ?? { id, type, x: num(x), z: num(z), scale: ZOMBIES[type].scale, look: Math.min(2, Math.max(0, Math.floor(num(look)))), walk: (id * 1.7) % 6, rise: 0, face: 0, dead: 0, hurt: -9 };
